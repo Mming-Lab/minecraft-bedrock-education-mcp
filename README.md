@@ -77,6 +77,12 @@ before looking anywhere else.
 
 Nothing is connected until this happens, and the server cannot do it for you.
 
+**Several copies on the same port share one connection.** Claude Desktop on Windows may start
+the same configured server twice, and Cherry Studio or Claude Code may be pointed at the same
+port too. The first copy holds the port and the rest relay to it, so `/connect` is always one
+port, typed once. If the copy holding the port exits, another takes over - but the game's
+connection went with it, so run `/connect` again. Copies on different ports stay independent.
+
 **On Windows this fails silently until the package is exempted.** Education Edition is a
 packaged app, and packaged apps cannot reach `localhost`. Without the exemption `/connect`
 reports nothing useful and the server never sees a connection — which looks exactly like the

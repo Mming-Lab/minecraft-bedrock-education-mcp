@@ -13,11 +13,12 @@
  * to. A teacher who starts this and sees nothing has no way to know what is missing.
  *
  * There is one socket for the process even though `serveStdio` builds a server per client,
- * because there is one port and one game.
+ * because there is one port and one game - and, across processes, one socket per port: see
+ * bridge/shared.ts.
  */
 
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
-import { BridgeClient, SocketBridgeTransport, DEFAULT_PORT } from './bridge/index.js';
+import { BridgeClient, SharedBridgeTransport, DEFAULT_PORT } from './bridge/index.js';
 import { createServer } from './server.js';
 
 interface Options {
@@ -60,36 +61,24 @@ function readOptions(argv: readonly string[]): Options {
 }
 
 const options = readOptions(process.argv.slice(2));
-const transport = new SocketBridgeTransport(options);
+// Shared rather than owned: an MCP host may start this server more than once with the same
+// arguments (Claude Desktop on Windows does, on every cold start), and other hosts on the same
+// machine may be pointed at the same port. The first copy holds the port; the rest relay to it,
+// so the game still sees one connection. See bridge/shared.ts.
+const transport = new SharedBridgeTransport({
+  ...options,
+  log: (line) => process.stderr.write(`${line}\n`),
+});
 const bridge = new BridgeClient(transport);
 
 void transport.listening.then(() => {
-  const failure = transport.listenFailure;
-  if (failure !== null) {
-    // Not fatal. Everything under `build.*` computes shapes and emits commands without a
-    // socket, so taking the process down over a busy port would remove capabilities that
-    // never depended on it.
-    process.stderr.write(
-      `Could not listen on port ${options.port}: ${failure.message}\n` +
-        `Another program is probably using it. Building tools still work; reading the world does not.\n` +
-        `Start again with --port <another> to fix it.\n`
-    );
-    return;
-  }
-
-  const lines = [
-    `Minecraft bridge listening on port ${transport.port}.`,
-    `In the game, open the chat and run:  /connect localhost:${transport.port}`,
-  ];
-  if (!options.disableEncryption) {
-    // The failure this avoids is silent on both sides: the game accepts the /connect and then
-    // never becomes a command target, which looks exactly like a /connect nobody typed.
-    lines.push(
-      `Encryption is on. If the game is set to refuse it, /connect will appear to work and`,
-      `nothing will answer — restart with --no-encryption.`
-    );
-  }
-  process.stderr.write(`${lines.join('\n')}\n`);
+  if (transport.role === 'blocked' || options.disableEncryption) return;
+  // The failure this avoids is silent on both sides: the game accepts the /connect and then
+  // never becomes a command target, which looks exactly like a /connect nobody typed.
+  process.stderr.write(
+    `Encryption is on. If the game is set to refuse it, /connect will appear to work and\n` +
+      `nothing will answer — restart with --no-encryption.\n`
+  );
 });
 
 // The same socket, in both of its roles: the bridge fires `scriptevent` and listens for the

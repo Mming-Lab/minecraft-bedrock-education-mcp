@@ -145,7 +145,7 @@ export function toolsFor(bridge: WorldBridge, runner: CommandRunner = offlineRun
     ...assessTools(bridge),
     // Last, and grouped like the rest. Drawing a plan is the one thing here that never talks
     // to the game at all, so it sits at the end rather than interleaved with the tools that do.
-    ...planTools(),
+    ...planTools(runner),
   ];
 }
 

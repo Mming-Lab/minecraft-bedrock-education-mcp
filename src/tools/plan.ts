@@ -23,11 +23,39 @@
 
 import { z } from 'zod';
 
-import { getPlan } from '../plan/store.js';
+import { getPlan, type StoredPlan } from '../plan/store.js';
+import type { BlockSpec } from '../commands/index.js';
+import { placeGroups } from '../execute/placer.js';
 import { renderPlan } from '../render/png.js';
-import { IMAGE_CONTENT, defineTool, type AnyToolDefinition } from './types.js';
+import type { CommandRunner } from '../bridge/index.js';
+import {
+  BlockId,
+  BlockStates,
+  BuildOutcome,
+  DryRunFlag,
+  IMAGE_CONTENT,
+  defineTool,
+  summariseBuild,
+  type AnyToolDefinition,
+} from './types.js';
 
 const VIEWS = ['front', 'side', 'top'] as const;
+
+/**
+ * The plan, or the one thing worth saying about a plan that is not there.
+ *
+ * A plan that aged out and one that never existed are the same answer, because the caller does
+ * the same thing about both. Shared because three tools need to say it and a message that
+ * drifts between them teaches three different things about the same situation.
+ */
+export function requirePlan(planId: string): StoredPlan {
+  const plan = getPlan(planId);
+  if (plan) return plan;
+  throw new Error(
+    `no plan ${JSON.stringify(planId)}. Plans are kept for a while and then dropped — ` +
+      'call the build tool again, with dryRun set if you do not want it placed yet, and use the planId it returns.'
+  );
+}
 
 export const planPreview = defineTool({
   name: 'plan.preview',
@@ -71,15 +99,7 @@ export const planPreview = defineTool({
   },
   annotations: { readOnlyHint: true, idempotentHint: true },
   handler: ({ planId, view, size }) => {
-    const plan = getPlan(planId);
-    if (!plan) {
-      // A plan that aged out and one that never existed are the same answer, because the
-      // caller does the same thing about both.
-      throw new Error(
-        `no plan ${JSON.stringify(planId)}. Plans are kept for a while and then dropped — ` +
-          'call the build tool again, with dryRun set if you do not want it placed yet, and use the planId it returns.'
-      );
-    }
+    const plan = requirePlan(planId);
 
     const chosen = view ?? 'front';
     const drawn = renderPlan(plan.positions, chosen, size ?? 256, size ?? 256);
@@ -104,6 +124,86 @@ export const planPreview = defineTool({
   },
 });
 
-export function planTools(): AnyToolDefinition[] {
-  return [planPreview] as unknown as AnyToolDefinition[];
+/**
+ * Putting a plan into the world.
+ *
+ * The missing half of `dryRun`. A build tool with `dryRun` set worked the shape out, kept it,
+ * and handed back a planId - and the only thing that could be done with that id was draw it.
+ * Building the shape it described meant calling the build tool a second time, without the
+ * flag, which computes the whole thing again and gives a *different* plan. "Look before you
+ * build" therefore cost two computations and left two plans behind, which is not what the
+ * flag was for.
+ *
+ * It is also what the set operations need. They take plans and produce plans, so without a
+ * door from a plan to the world, a shape with a hole cut in it is a result with nowhere to go.
+ *
+ * The plan survives being placed. Placing is not consuming: the same shape goes down twice in
+ * two places by way of plan.move, and a plan that vanished on use would make that two builds.
+ */
+export const planPlace = (runner: CommandRunner) =>
+  defineTool({
+    name: 'plan.place',
+    title: 'Place a plan',
+    description: [
+      'Build a shape that has already been worked out. Pass the planId from any build.* result, or from one of the plan.* tools that combine shapes.',
+      'This is how dryRun pays off: work a shape out without placing it, draw it with plan.preview, and place that same shape once it is right — rather than calling the build tool a second time, which computes it again.',
+      'It is also the only way to place the result of the plan tools that combine and cut shapes, since those produce plans and never touch the world.',
+      'The block and its states come from the plan, so a staircase worked out with a facing comes down facing the same way. Naming a block here replaces the id and drops the plan’s states with it, because a facing that belonged to one block means nothing on another.',
+      'The plan is still there afterwards and can be placed again somewhere else.',
+      'Do NOT use this to build a shape from scratch — the build.* tools compute the shape and place it in one call, and this needs a plan to already exist.',
+      'A negative status is not a refusal: "0 blocks filled" is negative and describes a command that ran.',
+    ].join(' '),
+    inputSchema: {
+      planId: z
+        .string()
+        .describe(
+          'The planId from a build.* result or a plan.* result. Plans age out, so place it in the same session that made it.'
+        ),
+      block: BlockId.optional().describe(
+        'Build it out of something else. Leave this out to use the block the plan was made with, which also keeps the plan’s block states.'
+      ),
+      states: BlockStates.optional().describe(
+        'Block states for the block named here. Only meaningful alongside block; without it the plan’s own states are used.'
+      ),
+      dryRun: DryRunFlag.optional(),
+    },
+    outputSchema: BuildOutcome.shape,
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+    handler: async ({ planId, block, states, dryRun }) => {
+      const plan = requirePlan(planId);
+
+      // Same rule as build.rotate: naming a block replaces the id, and the plan's states go
+      // with it unless new ones are given. Keeping them would put a staircase's facing onto
+      // whatever the caller renamed it to, which is a different block with different states.
+      const chosen: BlockSpec =
+        block === undefined
+          ? states === undefined
+            ? plan.block
+            : { id: plan.block.id, states }
+          : states === undefined
+            ? { id: block }
+            : { id: block, states };
+
+      const { positions: _positions, ...summary } = summariseBuild(plan.positions, chosen.id);
+
+      if (dryRun === true) {
+        return { ...summary, planId, commandCount: 0, unsent: [], negative: [], placed: false };
+      }
+
+      const report = await placeGroups(runner, [{ block: chosen, positions: plan.positions }]);
+      return {
+        ...summary,
+        // The same id, not a new one. Nothing about the shape changed by placing it, and
+        // minting a second handle for the same positions would only fill the store.
+        planId,
+        commandCount: report.commandCount,
+        unsent: report.unsent,
+        negative: report.negative,
+        placed: true,
+      };
+    },
+  });
+
+export function planTools(runner: CommandRunner): AnyToolDefinition[] {
+  return [planPreview, planPlace(runner)] as unknown as AnyToolDefinition[];
 }

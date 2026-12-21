@@ -102,10 +102,11 @@ them from there.
 
 ## As a Claude Code plugin
 
-The repository is also a Claude Code plugin: the same server, plus two skills that say which
+The repository is also a Claude Code plugin: the same server, plus three skills that say which
 tools to use in which order — **build** (decide where, read the site, work the shape out with
-`dryRun`, look at it, place it once, read it back) and **film** (find the shot, shoot one take,
-check `camera.status` afterwards, give the view back). This replaces step 2 above; steps 1 and 3
+`dryRun`, look at it, place it once, read it back), **film** (find the shot, shoot one take,
+check `camera.status` afterwards, give the view back) and **redstone** (place parts with facings
+measured in the game, then switch the input and read back whether the circuit worked). This replaces step 2 above; steps 1 and 3
 still apply, and so does the loopback exemption.
 
 ```
@@ -118,8 +119,8 @@ minute). If the `minecraft` server shows as failed in `/mcp` during that first s
 there once the build has finished. The plugin starts the server on port 19131 **with encryption
 off**; if your game needs it on, use the manual setup in step 2 instead.
 
-The skills run as `/minecraft-bedrock-education:build` and `/minecraft-bedrock-education:film`, and
-are also picked up on their own when you ask for something to be built or filmed.
+The skills run as `/minecraft-bedrock-education:build`, `:film` and `:redstone`, and are also picked
+up on their own when you ask for something to be built, filmed or wired up.
 
 ## Filming
 

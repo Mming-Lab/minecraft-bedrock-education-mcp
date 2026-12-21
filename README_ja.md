@@ -98,8 +98,9 @@ CheckNetIsolation.exe LoopbackExempt -a -n=Microsoft.MinecraftEducationEdition_8
 ## Claude Code プラグインとして入れる
 
 このリポジトリは Claude Code のプラグインでもあります。中身は同じサーバと、ツールを使う順番を教える
-2つのスキルです。**build**（場所を決める→空き地か読む→`dryRun` で形を作って絵で確かめる→1回で置く→
-読み返す）と **film**（構図を探す→1テイクで撮る→終わってから `camera.status`→視点を戻す）。
+3つのスキルです。**build**（場所を決める→空き地か読む→`dryRun` で形を作って絵で確かめる→1回で置く→
+読み返す）、**film**（構図を探す→1テイクで撮る→終わってから `camera.status`→視点を戻す）、
+**redstone**（実機で確かめた部品の向きで回路を置く→入力を切り替えて読み返し、動いたかを確かめる）。
 上の手順 2 の代わりになります。手順 1 と 3、ループバックの除外は今までどおり必要です。
 
 ```
@@ -111,8 +112,8 @@ CheckNetIsolation.exe LoopbackExempt -a -n=Microsoft.MinecraftEducationEdition_8
 その間に `/mcp` で `minecraft` が失敗と出たら、ビルドが終わってからそこで再接続してください。
 プラグインはポート 19131、**暗号化オフ**で起動します。ゲーム側が暗号化を必要とするなら、手順 2 の手動設定を使ってください。
 
-スキルは `/minecraft-bedrock-education:build` と `/minecraft-bedrock-education:film` で呼べます。
-建てて・撮って、と頼むだけでも自動で使われます。
+スキルは `/minecraft-bedrock-education:build`・`:film`・`:redstone` で呼べます。
+建てて・撮って・回路を作って、と頼むだけでも自動で使われます。
 
 ## 撮影
 

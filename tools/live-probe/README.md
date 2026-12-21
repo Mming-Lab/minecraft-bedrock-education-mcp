@@ -62,6 +62,7 @@ a wrong reading can be corrected later without another session.
 | `d4-roundtrip` | build something, read it back, check it is the thing that was asked for. |
 | `d5-edit` | read a layer grid, change three characters, send it back. |
 | `d6-longnames` | whether the `read_region` retry fires, and whether 16 cubed comes back whole. |
+| `d7-camera` | whether a take lasts as long as it says, whether any of its commands were refused, and how much JSON one `scriptevent` carries. Put the player in spectator first. |
 
 `_battery.mjs` is not a rig. It holds the measurements themselves so more than one rig can run
 them.

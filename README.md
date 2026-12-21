@@ -38,6 +38,9 @@ it again.** Pack folders are scanned when the game launches and at no other time
 world is not enough, and the game gives no sign that it is still running the script it loaded at
 startup. `world.bridge_status` is the only thing that reports which version is actually running.
 
+The add-on is needed for reading the world **and for filming**. Building needs nothing but a
+connection.
+
 ### 2. Build the server, then point an MCP client at it
 
 ```bash
@@ -96,6 +99,29 @@ CheckNetIsolation.exe LoopbackExempt -a -n=Microsoft.MinecraftEducationEdition_8
 
 That is all the setup there is — the tools carry their own instructions, and the model reads
 them from there.
+
+## Filming
+
+`camera.shoot` takes a list of shots and plays them in time, as one take. It returns as soon as
+the game has accepted the sequence, **not** when filming has finished — the take then runs
+inside the game for its full length, and `camera.status` says afterwards how it went.
+
+Two things to know before the first take:
+
+- **Put the player in spectator.** The free camera does not load chunks, so the player is
+  teleported to each shot's end position to keep the view loaded. A survival player arrives in
+  mid-air.
+- **Do not write `camera` commands with `world.run_command`.** They return the instant the game
+  receives them while the movement carries on in the background, so the next command cuts the
+  previous shot short. A shot written as seven seconds lasts as long as the gap before the next
+  call happens to be. That is the whole reason `camera.shoot` exists.
+
+Nothing is written to the screen while a take runs — no chat, no progress — because one line of
+text in shot three ruins the recording. Anything the game refused is kept and reported by
+`camera.status`.
+
+`camera.set` places the camera one shot at a time, for finding a composition by eye, and
+`camera.reset` gives the player their view back. Neither needs the add-on.
 
 ## When it does not work
 

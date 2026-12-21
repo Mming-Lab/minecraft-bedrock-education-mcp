@@ -25,10 +25,14 @@
 import { z } from 'zod';
 
 import {
-  Shot,
-  Timeline,
-  compileTimeline,
   INPUT_IDS,
+  InstantShot,
+  RESTORE_COMMANDS,
+  Shot,
+  TICKS_PER_SECOND,
+  Timeline,
+  compileShot,
+  compileTimeline,
   type CompiledStep,
 } from '../camera/index.js';
 import type { CommandRunner } from '../bridge/index.js';
@@ -234,7 +238,7 @@ export const cameraStop = (bridge: WorldBridge) =>
     description: [
       'Stop a take that is running. The camera stays exactly where the take left it.',
       'Use it when a sequence turned out wrong and you do not want to wait out the rest of it.',
-      'It does not put anything back. The camera is still detached, the HUD is still hidden and the controls are still taken away, because stopping is not the same as finishing, and putting them back is a separate step.',
+      'It does not put anything back. The camera is still detached, the HUD is still hidden and the controls are still taken away, because stopping is not the same as finishing — call camera.reset for that.',
       'Do NOT use it to end a take that was going to end anyway. A take that runs to the end restores everything itself unless restore was turned off.',
     ].join(' '),
     inputSchema: {},
@@ -249,11 +253,73 @@ export const cameraStop = (bridge: WorldBridge) =>
     },
   });
 
-export function cameraTools(bridge: WorldBridge, _runner: CommandRunner): AnyToolDefinition[] {
+// --- the two that do not need the add-on ------------------------------------------------------
+//
+// Neither waits for anything, so neither needs a clock inside the game and neither goes near
+// the add-on. That also means they work in a world where the add-on was never installed, which
+// matters more than it sounds: finding where to put the camera for a shot is done by eye, one
+// position at a time, and that is the part a person does before any of the rest is useful.
+
+export const cameraSet = (runner: CommandRunner) =>
+  defineTool({
+    name: 'camera.set',
+    title: 'Put the camera somewhere now',
+    description: [
+      'Do one camera thing immediately — place it, point it, zoom, shake, fade, or attach it to something.',
+      'This is for finding a shot. Put the camera where you think it should go, look at what it sees, move it, and repeat; then write the positions you settled on into camera.shoot.',
+      'It returns straight away and does not wait for any movement to finish, so a second call made too soon replaces the first one mid-move.',
+      'Do NOT use it to film a sequence. Shots sent one at a time cannot keep time — each one cuts the one before it short — which is exactly the problem camera.shoot exists to solve.',
+      'It needs no add-on; the command goes straight to the game.',
+    ].join(' '),
+    inputSchema: {
+      shot: InstantShot.describe(
+        'One shot. Everything camera.shoot accepts except "hold", which is time passing rather than something the camera does.'
+      ),
+    },
+    outputSchema: {
+      commands: z.array(z.string()).describe('What was sent, exactly as the game received it.'),
+      seconds: z
+        .number()
+        .describe('How long the game will take over it. The tool does not wait that long; it returns at once.'),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    handler: async (args) => {
+      const { commands, ticks } = compileShot(args.shot);
+      for (const command of commands) await runner.run(command);
+      return { commands, seconds: ticks / TICKS_PER_SECOND };
+    },
+  });
+
+export const cameraReset = (runner: CommandRunner) =>
+  defineTool({
+    name: 'camera.reset',
+    title: 'Give the player back their view',
+    description: [
+      'Put everything filming changes back: the camera, the zoom, any attachment, the shake, the HUD, and every movement control.',
+      'Use it after camera.stop, after a take that was sent with restore turned off, or whenever a world has been left in a filming state and nobody is sure what was changed.',
+      'It is safe to call when nothing is wrong. Every command it sends is a reset, so running it on a world that was already fine changes nothing.',
+      'It switches all eleven movement controls back on, not only the four a take takes away, so a control disabled by something else is also restored.',
+      'Do NOT use it to stop a take that is still running. The take would carry on and undo this a moment later; stop it first with camera.stop.',
+    ].join(' '),
+    inputSchema: {},
+    outputSchema: {
+      commands: z.array(z.string()).describe('What was sent, exactly as the game received it.'),
+      commandCount: z.number().int().describe('How many commands that was.'),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    handler: async () => {
+      for (const command of RESTORE_COMMANDS) await runner.run(command);
+      return { commands: [...RESTORE_COMMANDS], commandCount: RESTORE_COMMANDS.length };
+    },
+  });
+
+export function cameraTools(bridge: WorldBridge, runner: CommandRunner): AnyToolDefinition[] {
   return [
     cameraShoot(bridge),
     cameraStatus(bridge),
     cameraStop(bridge),
+    cameraSet(runner),
+    cameraReset(runner),
   ] as unknown as AnyToolDefinition[];
 }
 

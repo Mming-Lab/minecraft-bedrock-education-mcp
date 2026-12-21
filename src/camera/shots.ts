@@ -265,6 +265,23 @@ export const Shot = z.discriminatedUnion('kind', [
   RideShot,
 ]);
 
+/**
+ * Every shot except `hold`.
+ *
+ * A hold is not a thing the camera does; it is time passing between two things it does. On its
+ * own it would send no command at all, so a tool that takes one shot and performs it has
+ * nothing to perform - which is a question worth refusing rather than answering with silence.
+ */
+export const InstantShot = z.discriminatedUnion('kind', [
+  MoveShot,
+  FovShot,
+  FovClearShot,
+  ShakeShot,
+  FadeShot,
+  WatchShot,
+  RideShot,
+]);
+
 export type ShotValue = z.infer<typeof Shot>;
 
 export const Timeline = z.object({
@@ -305,8 +322,28 @@ export interface CompiledTimeline {
   readonly roundedSeconds: number;
 }
 
+/**
+ * Everything a take has to undo, in order.
+ *
+ * Shared with `camera.reset` so that "put it back" means one thing: a take that ends and a
+ * person who gives up partway should leave the game in the same state, and two lists would
+ * eventually disagree about which.
+ *
+ * All eleven controls, not only the four `filming` takes away. A sequence that restores
+ * exactly what it disabled leaves anything an earlier take switched off still switched off,
+ * and the player is then mysteriously unable to jump.
+ */
+export const RESTORE_COMMANDS: readonly string[] = [
+  'camera @s clear',
+  'camera @s fov_clear',
+  'camera @s detach_from_entity',
+  'camerashake stop @s',
+  'hud @s reset all',
+  ...INPUT_IDS.map((id) => `inputpermission set @s ${id} enabled`),
+];
+
 /** The camera commands for one shot, and how many ticks it occupies. */
-function compileShot(shot: ShotValue): { commands: string[]; ticks: number } {
+export function compileShot(shot: ShotValue): { commands: string[]; ticks: number } {
   switch (shot.kind) {
     case 'move': {
       const ticks = ticksFor(shot.seconds);
@@ -446,18 +483,7 @@ export function compileTimeline(input: unknown): CompiledTimeline {
     requestedSeconds += requestedSecondsOf(shot);
   }
 
-  if (restore) {
-    at(tick, [
-      'camera @s clear',
-      'camera @s fov_clear',
-      'camera @s detach_from_entity',
-      'camerashake stop @s',
-      'hud @s reset all',
-      // All eleven, not only the four `filming` took: a sequence that restores exactly what it
-      // disabled leaves anything an earlier take switched off still switched off.
-      ...INPUT_IDS.map((id) => `inputpermission set @s ${id} enabled`),
-    ]);
-  }
+  if (restore) at(tick, RESTORE_COMMANDS);
 
   return {
     steps,

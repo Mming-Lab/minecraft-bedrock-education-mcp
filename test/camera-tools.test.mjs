@@ -250,5 +250,100 @@ await test('camera.stop stops the take and says where it got to', async () => {
   assert(result.tick === 40, `tick ${result.tick}`);
 });
 
+// --- the two that do not need the add-on ---------------------------------------------------
+// Neither waits for anything, so neither needs a clock inside the game. They go straight down
+// the socket, which also means they still work in a world that has no add-on loaded - useful,
+// because finding the camera position for a shot is the part a person does by eye.
+
+await test('camera.set sends one shot straight away, without the add-on', async () => {
+  const bridge = fakeBridge();
+  const runner = fakeRunner();
+
+  await tool('camera.set', bridge, runner).handler({
+    shot: { kind: 'move', pos: AT, facing: LOOK, seconds: 0 },
+  });
+
+  assert(runner.sent.length === 1, runner.sent.join(' | '));
+  assert(runner.sent[0] === 'camera @s set minecraft:free pos 10 70 -20 facing 0 64 0', runner.sent[0]);
+  assert(bridge.asked.length === 0, 'it went through the add-on');
+});
+
+await test('camera.set refuses a hold, which only means something inside a take', () => {
+  // Through the schema rather than the handler: the SDK validates before a handler is reached,
+  // so that is the layer doing the refusing, and calling the handler directly would walk past
+  // the thing under test.
+  const shot = { kind: 'hold', seconds: 2 };
+  assert(
+    tool('camera.set').inputSchema.shot.safeParse(shot).success === false,
+    'camera.set accepted a hold'
+  );
+  assert(
+    tool('camera.shoot').inputSchema.shots.safeParse([shot]).success === true,
+    'camera.shoot rejected a hold, which it needs'
+  );
+});
+
+await test('camera.set returns without waiting out the ease', async () => {
+  const runner = fakeRunner();
+  const result = await tool('camera.set', fakeBridge(), runner).handler({
+    shot: { kind: 'move', pos: AT, seconds: 5 },
+  });
+
+  // The command carries the five seconds; the tool does not spend them.
+  assert(runner.sent[0].includes('ease 5 '), runner.sent[0]);
+  assert(result.seconds === 5, `seconds ${result.seconds}`);
+});
+
+await test('camera.set can also fade, zoom, shake and follow something', async () => {
+  const runner = fakeRunner();
+  const set = tool('camera.set', fakeBridge(), runner);
+
+  await set.handler({ shot: { kind: 'fov', degrees: 40, seconds: 1 } });
+  await set.handler({ shot: { kind: 'fade', color: { red: 0, green: 0, blue: 0 }, in: 1, hold: 1, out: 1 } });
+  await set.handler({ shot: { kind: 'shake', intensity: 0.6, seconds: 1 } });
+  await set.handler({ shot: { kind: 'watch', target: '@e[type=creeper,c=1]' } });
+
+  assert(runner.sent.some((c) => c.startsWith('camera @s fov_set')), runner.sent.join(' | '));
+  assert(runner.sent.some((c) => c.startsWith('camera @s fade time')), runner.sent.join(' | '));
+  assert(runner.sent.some((c) => c.startsWith('camerashake add @s')), runner.sent.join(' | '));
+  assert(runner.sent.some((c) => c.startsWith('camera @s target_entity')), runner.sent.join(' | '));
+});
+
+await test('camera.reset puts the camera, zoom, attachment, shake and hud back', async () => {
+  const runner = fakeRunner();
+  await tool('camera.reset', fakeBridge(), runner).handler({});
+
+  for (const command of [
+    'camera @s clear',
+    'camera @s fov_clear',
+    'camera @s detach_from_entity',
+    'camerashake stop @s',
+    'hud @s reset all',
+  ]) {
+    assert(runner.sent.includes(command), `missing ${command}: ${runner.sent.join(' | ')}`);
+  }
+});
+
+await test('camera.reset switches all eleven controls back on', async () => {
+  const runner = fakeRunner();
+  await tool('camera.reset', fakeBridge(), runner).handler({});
+
+  const enabled = runner.sent.filter((c) => c.endsWith(' enabled'));
+  assert(enabled.length === 11, `${enabled.length} controls re-enabled, expected 11`);
+});
+
+await test('camera.reset sends exactly what a finished take restores', async () => {
+  const runner = fakeRunner();
+  const result = await tool('camera.reset', fakeBridge(), runner).handler({});
+  assert(result.commandCount === runner.sent.length, `said ${result.commandCount}, sent ${runner.sent.length}`);
+});
+
+await test('camera.stop points at camera.reset for putting things back', async () => {
+  assert(
+    tool('camera.stop').description.includes('camera.reset'),
+    'camera.stop no longer names the tool that undoes a take'
+  );
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

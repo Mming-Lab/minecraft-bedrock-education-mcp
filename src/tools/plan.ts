@@ -23,7 +23,7 @@
 
 import { z } from 'zod';
 
-import { getPlan, storePlan, type StoredPlan } from '../plan/store.js';
+import { MAX_STORED_POSITIONS, getPlan, storePlan, type StoredPlan } from '../plan/store.js';
 import { union, difference, intersection, shell, slice, translate } from '../plan/ops.js';
 import type { Position } from '../geometry/core.js';
 import type { BlockSpec } from '../commands/index.js';
@@ -332,8 +332,23 @@ export const planSlice = defineTool({
     axis: AxisSchema.describe(
       'Which way the layers stack. "y" gives horizontal layers, which is almost always what a building wants.'
     ),
-    from: z.number().int().min(0).max(384).describe('First layer to keep, counted from 0 at the low end of the shape.'),
-    to: z.number().int().min(0).max(384).describe('Last layer to keep, counted the same way. Give the same number as from for a single layer.'),
+    // Bounded by how many layers a plan could possibly have rather than by the world's
+    // height. 384 was the height, and it is the wrong number for x and z: a 500-block bridge
+    // deck sliced along its length is an ordinary request, and a height-shaped limit refused
+    // it before any of this code ran. A plan holds at most MAX_STORED_POSITIONS blocks, so it
+    // cannot have more layers than that on any axis.
+    from: z
+      .number()
+      .int()
+      .min(0)
+      .max(MAX_STORED_POSITIONS)
+      .describe('First layer to keep, counted from 0 at the low end of the shape.'),
+    to: z
+      .number()
+      .int()
+      .min(0)
+      .max(MAX_STORED_POSITIONS)
+      .describe('Last layer to keep, counted the same way. Give the same number as from for a single layer.'),
   },
   outputSchema: PlanResultShape,
   annotations: { readOnlyHint: true, idempotentHint: true },

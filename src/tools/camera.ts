@@ -153,16 +153,28 @@ export const cameraShoot = (bridge: WorldBridge) =>
       // Loaded first, played second. The add-on cannot start a take it has not fully received,
       // and splitting the load from the start is what lets it say which part went missing
       // rather than playing a sequence with a hole in it.
-      for (const [index, part] of parts.entries()) {
-        answerOf(
-          await bridge.request('camload', {
-            take,
-            part: index,
-            of: parts.length,
-            steps: wire(part),
-          })
-        );
-      }
+      //
+      // All at once, not one after another. Every round trip through the bridge waits out a
+      // quiet window - 1.5 seconds by default - before it resolves, so loading in turn makes
+      // the time to *start* a take grow with its length: at the top of the allowed range that
+      // is a minute of loading, which passes the client's own request timeout. The failure
+      // this whole design exists to avoid, reintroduced at the loading step.
+      //
+      // Safe to overlap because each request carries its own id and `BridgeClient.request`
+      // ignores every line that is not its own, and because the parts are numbered rather
+      // than ordered - the add-on files each by index and only assembles them at `camshoot`.
+      await Promise.all(
+        parts.map(async (part, index) =>
+          answerOf(
+            await bridge.request('camload', {
+              take,
+              part: index,
+              of: parts.length,
+              steps: wire(part),
+            })
+          )
+        )
+      );
 
       const started = answerOf(
         await bridge.request('camshoot', {

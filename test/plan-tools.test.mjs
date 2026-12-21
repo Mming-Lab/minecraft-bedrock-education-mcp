@@ -288,6 +288,23 @@ await test('plan.slice takes layers from the low end of the axis', async () => {
   assert(ys.join(',') === '60,61', `kept y ${ys.join(',')}`);
 });
 
+await test('plan.slice can cut a shape longer than the world is tall', async () => {
+  resetPlans();
+  const runner = fakeRunner();
+  // A 500-block bridge deck running east. Layers along x go well past 384, which is the
+  // world's *height* and has nothing to do with how long a shape can be.
+  const deck = storePlan(box(0, 64, 0, 499, 64, 0), 'build.cube', { id: 'stone' });
+
+  // Through the schema as well as the handler: the SDK validates first, so a bound that is
+  // too low rejects the call before any of this code runs.
+  const slice = tool(runner, 'plan.slice');
+  assert(slice.inputSchema.from.safeParse(400).success, 'layer 400 is not an allowed "from"');
+  assert(slice.inputSchema.to.safeParse(499).success, 'layer 499 is not an allowed "to"');
+
+  const result = await slice.handler({ planId: deck, axis: 'x', from: 400, to: 499 });
+  assert(result.blockCount === 100, `blockCount ${result.blockCount}`);
+});
+
 await test('plan.move shifts the shape and reports cells that left the world', async () => {
   resetPlans();
   const runner = fakeRunner();

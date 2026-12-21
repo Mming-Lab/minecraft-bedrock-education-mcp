@@ -51,10 +51,18 @@ async function assertRejects(fn, what) {
 /** An add-on that records what it was asked and answers the way the real one does. */
 function fakeBridge(overrides = {}) {
   const asked = [];
+  const concurrency = { inFlight: 0, peak: 0 };
   return {
     asked,
+    concurrency,
     async request(action, args = {}) {
       asked.push({ action, args });
+      concurrency.inFlight++;
+      concurrency.peak = Math.max(concurrency.peak, concurrency.inFlight);
+      // Yields, so a caller that awaits each request in turn is distinguishable from one that
+      // starts them together.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      concurrency.inFlight--;
       if (overrides[action]) return { header: overrides[action](args), parts: [] };
       if (action === 'camload') {
         return { header: { ok: true, take: args.take, have: args.part + 1, of: args.of }, parts: [] };
@@ -200,6 +208,28 @@ await test('a long timeline is split into parts that each say how many there are
   assert(
     loads.every((a) => JSON.stringify(a.args).length <= 1800),
     'a part is too long to survive the trip'
+  );
+});
+
+await test('the parts of a long timeline are loaded together, not one after another', async () => {
+  const bridge = fakeBridge();
+  const many = Array.from({ length: 60 }, (_, i) => ({
+    kind: 'move',
+    pos: { x: i * 7, y: 90, z: -i * 11 },
+    facing: LOOK,
+    seconds: 1,
+  }));
+  await tool('camera.shoot', bridge).handler({ shots: many, follow: true, filming: true, restore: true });
+
+  const loads = bridge.asked.filter((a) => a.action === 'camload').length;
+  assert(loads > 1, `only ${loads} part(s); the test proves nothing`);
+  // Every round trip through the bridge waits out a 1.5 second quiet window before it
+  // resolves. Paying that once per part makes the time to *start* a take grow with its
+  // length, and at the top of the allowed range it passes the client's own request timeout -
+  // which is the failure this whole design exists to avoid.
+  assert(
+    bridge.concurrency.peak === loads,
+    `${loads} parts but only ${bridge.concurrency.peak} in flight at once; they were sent one at a time`
   );
 });
 

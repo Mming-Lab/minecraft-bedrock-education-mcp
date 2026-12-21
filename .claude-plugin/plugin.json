@@ -1,0 +1,30 @@
+{
+  "name": "minecraft-bedrock-education",
+  "version": "0.1.0",
+  "description": "Build and film in Minecraft Education: the MCP server, plus skills for the order to use its tools in.",
+  "author": { "name": "Mming-Lab" },
+  "homepage": "https://github.com/Mming-Lab/minecraft-bedrock-education-mcp#readme",
+  "repository": "https://github.com/Mming-Lab/minecraft-bedrock-education-mcp",
+  "license": "MIT",
+  "keywords": ["minecraft", "bedrock", "education", "mcp"],
+  "mcpServers": {
+    "minecraft": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/plugin/start.mjs", "--port", "19131", "--no-encryption", "true"]
+    }
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/plugin/start.mjs\" --prepare",
+            "timeout": 600
+          }
+        ]
+      }
+    ]
+  }
+}

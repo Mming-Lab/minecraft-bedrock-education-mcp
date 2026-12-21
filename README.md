@@ -100,6 +100,27 @@ CheckNetIsolation.exe LoopbackExempt -a -n=Microsoft.MinecraftEducationEdition_8
 That is all the setup there is — the tools carry their own instructions, and the model reads
 them from there.
 
+## As a Claude Code plugin
+
+The repository is also a Claude Code plugin: the same server, plus two skills that say which
+tools to use in which order — **build** (decide where, read the site, work the shape out with
+`dryRun`, look at it, place it once, read it back) and **film** (find the shot, shoot one take,
+check `camera.status` afterwards, give the view back). This replaces step 2 above; steps 1 and 3
+still apply, and so does the loopback exemption.
+
+```
+/plugin marketplace add Mming-Lab/minecraft-bedrock-education-mcp
+/plugin install minecraft-bedrock-education@mming-lab
+```
+
+The first session after installing builds the server (`npm ci` and `npm run build`, about a
+minute). If the `minecraft` server shows as failed in `/mcp` during that first start, reconnect it
+there once the build has finished. The plugin starts the server on port 19131 **with encryption
+off**; if your game needs it on, use the manual setup in step 2 instead.
+
+The skills run as `/minecraft-bedrock-education:build` and `/minecraft-bedrock-education:film`, and
+are also picked up on their own when you ask for something to be built or filmed.
+
 ## Filming
 
 `camera.shoot` takes a list of shots and plays them in time, as one take. It returns as soon as

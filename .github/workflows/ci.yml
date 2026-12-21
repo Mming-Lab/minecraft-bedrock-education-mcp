@@ -33,6 +33,12 @@ jobs:
       - name: Tool surface
         run: node test/tools.test.mjs
 
+      # The Claude Code plugin: manifests, launcher, and every tool name its skills mention
+      # checked against the real surface, so a renamed tool cannot leave a skill pointing at
+      # nothing.
+      - name: Plugin and skills
+        run: node test/plugin.test.mjs
+
       # Pins the generated command strings row by row, and - the part worth having - the
       # inputs that must be refused before they reach the socket: `air 0 destroy`, a
       # `hollow` setblock, a fill past the volume limit.

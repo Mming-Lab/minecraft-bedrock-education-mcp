@@ -37,11 +37,13 @@ function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 
-async function assertRejects(promise, what) {
+// Takes a thunk, not a promise: the plan algebra handlers are synchronous and throw while the
+// argument is being evaluated, so a promise never gets made and the rejection never arrives.
+async function assertRejects(fn, what) {
   let threw = false;
   let message = '';
   try {
-    await promise;
+    await fn();
   } catch (error) {
     threw = true;
     message = error.message;
@@ -136,7 +138,7 @@ await test('plan.place on an unknown planId explains it has to be built again', 
   resetPlans();
   const runner = fakeRunner();
   const message = await assertRejects(
-    tool(runner, 'plan.place').handler({ planId: 'nope' }),
+    () => tool(runner, 'plan.place').handler({ planId: 'nope' }),
     'placing a plan that does not exist'
   );
   assert(/build/i.test(message), `the message does not say what to do: ${message}`);
@@ -153,6 +155,184 @@ await test('plan.place with dryRun sends nothing', async () => {
   assert(runner.sent.length === 0, runner.sent.join(' | '));
   assert(result.placed === false, 'placed should be false');
   assert(result.commandCount === 0, `commandCount ${result.commandCount}`);
+});
+
+// --- the algebra -----------------------------------------------------------------------------
+// These four produce plans and never touch the world, which is the property most worth pinning:
+// a tool that quietly built its intermediate result would make "sphere minus sphere" place the
+// outer sphere first and then try to remove it.
+
+/** Every block of the box between two corners, inclusive. */
+function box(x0, y0, z0, x1, y1, z1) {
+  const out = [];
+  for (let x = x0; x <= x1; x++) {
+    for (let y = y0; y <= y1; y++) {
+      for (let z = z0; z <= z1; z++) out.push(p(x, y, z));
+    }
+  }
+  return out;
+}
+
+await test('plan.combine union returns a new planId holding both shapes', async () => {
+  resetPlans();
+  const runner = fakeRunner();
+  const a = storePlan([p(0, 0, 0)], 'build.cube', { id: 'stone' });
+  const b = storePlan([p(1, 0, 0)], 'build.cube', { id: 'stone' });
+
+  const result = await tool(runner, 'plan.combine').handler({ op: 'union', planIds: [a, b] });
+
+  assert(result.planId !== a && result.planId !== b, 'it reused an input planId');
+  assert(result.blockCount === 2, `blockCount ${result.blockCount}`);
+  assert(getPlan(result.planId).positions.length === 2, 'the new plan was not stored');
+});
+
+await test('plan.combine minus subtracts the rest from the first', async () => {
+  resetPlans();
+  const runner = fakeRunner();
+  const wall = storePlan(box(0, 0, 0, 4, 4, 0), 'build.cube', { id: 'stone' });
+  const window = storePlan(box(1, 1, 0, 3, 3, 0), 'build.cube', { id: 'air' });
+
+  const result = await tool(runner, 'plan.combine').handler({
+    op: 'minus',
+    planIds: [wall, window],
+  });
+
+  assert(result.blockCount === 25 - 9, `blockCount ${result.blockCount}`);
+});
+
+await test('plan.combine intersect keeps only the overlap', async () => {
+  resetPlans();
+  const runner = fakeRunner();
+  const a = storePlan(box(0, 0, 0, 2, 0, 0), 'build.cube', { id: 'stone' });
+  const b = storePlan(box(2, 0, 0, 4, 0, 0), 'build.cube', { id: 'stone' });
+
+  const result = await tool(runner, 'plan.combine').handler({ op: 'intersect', planIds: [a, b] });
+
+  assert(result.blockCount === 1, `blockCount ${result.blockCount}`);
+});
+
+await test('plan.combine with one planId throws', async () => {
+  resetPlans();
+  const runner = fakeRunner();
+  const a = storePlan([p(0, 0, 0)], 'build.cube', { id: 'stone' });
+  await assertRejects(
+    () => tool(runner, 'plan.combine').handler({ op: 'union', planIds: [a] }),
+    'combining one shape with nothing'
+  );
+});
+
+await test('plan.combine minus of a plan with itself throws rather than returning nothing', async () => {
+  resetPlans();
+  const runner = fakeRunner();
+  const a = storePlan([p(0, 0, 0)], 'build.cube', { id: 'stone' });
+
+  const message = await assertRejects(
+    () => tool(runner, 'plan.combine').handler({ op: 'minus', planIds: [a, a] }),
+    'subtracting a shape from itself'
+  );
+  assert(/no shape left|empty/i.test(message), `unhelpful message: ${message}`);
+});
+
+await test('plan.combine takes the block of the first plan and says so when they differ', async () => {
+  resetPlans();
+  const runner = fakeRunner();
+  const a = storePlan([p(0, 0, 0)], 'build.cube', { id: 'stone' });
+  const b = storePlan([p(1, 0, 0)], 'build.cube', { id: 'glass' });
+
+  const mixed = await tool(runner, 'plan.combine').handler({ op: 'union', planIds: [a, b] });
+  assert(mixed.block === 'stone', `block ${mixed.block}`);
+  assert(mixed.blocksDiffered === true, 'it did not report that the blocks differed');
+
+  const same = await tool(runner, 'plan.combine').handler({ op: 'union', planIds: [a, a] });
+  assert(same.blocksDiffered === false, 'it reported a difference that was not there');
+});
+
+await test('plan.combine on an unknown planId explains it has to be built again', async () => {
+  resetPlans();
+  const runner = fakeRunner();
+  const a = storePlan([p(0, 0, 0)], 'build.cube', { id: 'stone' });
+  const message = await assertRejects(
+    () => tool(runner, 'plan.combine').handler({ op: 'union', planIds: [a, 'nope'] }),
+    'combining with a plan that does not exist'
+  );
+  assert(/build/i.test(message), `the message does not say what to do: ${message}`);
+});
+
+await test('plan.shell outside of a solid cube gives the faces', async () => {
+  resetPlans();
+  const runner = fakeRunner();
+  const cube = storePlan(box(0, 0, 0, 2, 2, 2), 'build.cube', { id: 'stone' });
+
+  const outside = await tool(runner, 'plan.shell').handler({ planId: cube, side: 'outside' });
+  assert(outside.blockCount === 26, `outside ${outside.blockCount}`);
+
+  const inside = await tool(runner, 'plan.shell').handler({ planId: cube, side: 'inside' });
+  assert(inside.blockCount === 1, `inside ${inside.blockCount}`);
+});
+
+await test('plan.slice takes layers from the low end of the axis', async () => {
+  resetPlans();
+  const runner = fakeRunner();
+  // A column sitting at y=60, so "layer 0" has to mean the bottom of the shape, not y=0.
+  const column = storePlan(box(0, 60, 0, 0, 63, 0), 'build.cube', { id: 'stone' });
+
+  const result = await tool(runner, 'plan.slice').handler({
+    planId: column,
+    axis: 'y',
+    from: 0,
+    to: 1,
+  });
+
+  assert(result.blockCount === 2, `blockCount ${result.blockCount}`);
+  const ys = getPlan(result.planId).positions.map((q) => q.y).sort((m, n) => m - n);
+  assert(ys.join(',') === '60,61', `kept y ${ys.join(',')}`);
+});
+
+await test('plan.move shifts the shape and reports cells that left the world', async () => {
+  resetPlans();
+  const runner = fakeRunner();
+  const pair = storePlan([p(0, 0, 0), p(0, 100, 0)], 'build.cube', { id: 'stone' });
+
+  const result = await tool(runner, 'plan.move').handler({
+    planId: pair,
+    by: { x: 0, y: 300, z: 0 },
+  });
+
+  assert(result.blockCount === 1, `blockCount ${result.blockCount}`);
+  assert(result.outOfWorld === 1, `outOfWorld ${result.outOfWorld}`);
+});
+
+await test('none of the four send a single command', async () => {
+  resetPlans();
+  const runner = fakeRunner();
+  const a = storePlan(box(0, 0, 0, 2, 2, 2), 'build.cube', { id: 'stone' });
+  const b = storePlan([p(0, 0, 0)], 'build.cube', { id: 'stone' });
+
+  await tool(runner, 'plan.combine').handler({ op: 'minus', planIds: [a, b] });
+  await tool(runner, 'plan.shell').handler({ planId: a, side: 'outside' });
+  await tool(runner, 'plan.slice').handler({ planId: a, axis: 'y', from: 0, to: 0 });
+  await tool(runner, 'plan.move').handler({ planId: a, by: { x: 1, y: 0, z: 0 } });
+
+  assert(runner.sent.length === 0, `they sent ${runner.sent.join(' | ')}`);
+});
+
+await test('the result of an operation can be placed', async () => {
+  resetPlans();
+  const runner = fakeRunner();
+  const cube = storePlan(box(0, 0, 0, 2, 2, 2), 'build.cube', { id: 'stone' });
+
+  const outside = await tool(runner, 'plan.shell').handler({ planId: cube, side: 'outside' });
+  const placed = await tool(runner, 'plan.place').handler({ planId: outside.planId });
+
+  assert(placed.blockCount === 26, `placed ${placed.blockCount}`);
+  assert(runner.sent.length > 0, 'nothing reached the game');
+});
+
+await test('plan.place names the four tools whose results it is the only way to place', async () => {
+  const text = tool(fakeRunner(), 'plan.place').description;
+  for (const name of ['plan.combine', 'plan.shell', 'plan.slice', 'plan.move']) {
+    assert(text.includes(name), `plan.place's description does not name ${name}`);
+  }
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

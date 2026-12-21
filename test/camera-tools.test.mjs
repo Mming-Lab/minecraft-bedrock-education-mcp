@@ -125,11 +125,12 @@ await test('camera.shoot sends the compiled commands, not the shots', async () =
   const bridge = fakeBridge();
   await tool('camera.shoot', bridge).handler(TWO_SHOTS);
 
-  const loaded = bridge.asked.filter((a) => a.action === 'camload').flatMap((a) => a.args.steps);
-  const commands = loaded.flatMap((step) => step[1]);
+  // Entries, in order, across however many parts it took: [tick, command].
+  const loaded = bridge.asked.filter((a) => a.action === 'camload').flatMap((a) => a.args.entries);
+  const commands = loaded.map((entry) => entry[1]);
   assert(commands.length === 2, JSON.stringify(commands));
   assert(commands[0].startsWith('camera @s set minecraft:free ease 7 in_out_sine'), commands[0]);
-  assert(loaded[1][0] === 140, `second step at tick ${loaded[1][0]}`);
+  assert(loaded[1][0] === 140, `second entry at tick ${loaded[1][0]}`);
 });
 
 await test('camera.shoot waits for the add-on to accept it', async () => {
@@ -231,6 +232,31 @@ await test('the parts of a long timeline are loaded together, not one after anot
     bridge.concurrency.peak === loads,
     `${loads} parts but only ${bridge.concurrency.peak} in flight at once; they were sent one at a time`
   );
+});
+
+await test('no part ever exceeds what a scriptevent was measured to carry', async () => {
+  const bridge = fakeBridge();
+  // filming and restore are what make this hard: restore alone is sixteen commands in a
+  // single tick, about 670 characters, so a part that can only be cut between steps cannot
+  // hold it. Going over the ceiling does not drop the request - it stops the connection
+  // answering anything at all - so this is the assertion that matters most in this file.
+  await tool('camera.shoot', bridge).handler({
+    shots: [{ kind: 'move', pos: AT, facing: LOOK, seconds: 2 }],
+    follow: true,
+    filming: true,
+    restore: true,
+  });
+
+  const loads = bridge.asked.filter((a) => a.action === 'camload');
+  assert(loads.length > 0, 'nothing was loaded');
+  for (const load of loads) {
+    // What actually goes on the wire: `scriptevent mcp:camload <id> ` plus the JSON.
+    const line = `scriptevent mcp:camload abcd ${JSON.stringify(load.args)}`;
+    assert(
+      line.length <= 281,
+      `a part came to ${line.length} characters; 281 is the longest measured to arrive`
+    );
+  }
 });
 
 await test('camera.shoot with no add-on says the add-on did not answer', async () => {

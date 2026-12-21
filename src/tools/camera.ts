@@ -33,25 +33,35 @@ import {
   Timeline,
   compileShot,
   compileTimeline,
-  type CompiledStep,
+  flattenSteps,
+  type TimelineEntry,
 } from '../camera/index.js';
 import type { CommandRunner } from '../bridge/index.js';
 import { defineTool, type AnyToolDefinition } from './types.js';
 import type { WorldBridge } from './world.js';
 
 /**
- * How much compiled timeline goes into one `scriptevent`.
+ * The longest `scriptevent` command line this will build.
  *
- * A command line carrying a request has a ceiling, the same way a chat line carrying an answer
- * does, and a timeline of any length is past it - twenty shots with a teleport each is well
- * over a thousand characters before the JSON wrapper. The exact ceiling has not been measured
- * on real hardware yet; this is deliberately well under every figure reported for it, because
- * being wrong in the other direction loses the whole request silently.
+ * Measured, not guessed. On Education Edition a command line of 281 characters arrives and one
+ * of 481 does not - and the penalty for going over is not a dropped request. It stops the
+ * connection answering **anything** at all: the 481-character attempt killed every later
+ * request in the same session, including a plain `say`, which is how the ceiling was found at
+ * all. (`tools/live-probe/rigs/d7-camera.mjs`, dump 2026-12-21T03-42-19Z.)
  *
- * Measuring it is a job for the live-probe rig. When it is measured, this is the number to
- * correct.
+ * So 220 rather than 281. The bracket is 281..481 and only its lower end has been confirmed to
+ * work; a budget that creeps up to the edge of a cliff whose penalty is a dead connection is
+ * not worth the round trips it saves. Parts are sent together, so more of them costs almost
+ * nothing.
+ *
+ * Spaces in the payload were the other suspect and are not a problem: 94 characters carrying a
+ * space answered normally. Worth recording because nothing in this project had sent one before
+ * - every other request is JSON of numbers.
  */
-const MAX_PART_CHARACTERS = 1200;
+const MAX_COMMAND_CHARACTERS = 220;
+
+/** What the wrapper costs, so the budget can be spent on entries rather than on the envelope. */
+const ENVELOPE = 'scriptevent mcp:camload tzz {"take":"tzz","part":99,"of":99,"entries":}'.length;
 
 /** Take ids only have to be unique within a session and short enough not to cost line budget. */
 let nextTake = 0;
@@ -60,41 +70,35 @@ function mintTake(): string {
 }
 
 /**
- * Packs steps into parts that will survive the trip.
+ * Packs a timeline into parts that will survive the trip.
  *
- * Each part is sent whole, so the measure is the length of the JSON that will actually go out
- * rather than of the steps alone. A single step too large to fit anywhere gets a part of its
- * own: it is better to send something that may be refused than to loop forever trying to make
- * it smaller, and the add-on's `of` count means a part that vanishes is reported rather than
- * played as a shorter sequence.
+ * The unit is one command, not one step. A step cannot be the unit: `restore` is sixteen
+ * commands in a single tick, far past the budget, so a splitter that could only cut between
+ * steps would have to send it whole - and sending something whole that is over the ceiling
+ * kills the connection. Cutting by command means every split point is legal, and the add-on
+ * regroups consecutive entries on the same tick when it plays them.
+ *
+ * A single entry over budget is still possible in principle and is sent on its own rather than
+ * dropped: the add-on's `of` count makes a part that vanishes a reported failure rather than a
+ * sequence with a hole in it, and no command this compiles comes close - the longest is a
+ * camera move at about 90 characters.
  */
-export function partition(steps: readonly CompiledStep[]): CompiledStep[][] {
-  const parts: CompiledStep[][] = [];
-  let current: CompiledStep[] = [];
+export function partition(entries: readonly TimelineEntry[]): TimelineEntry[][] {
+  const budget = MAX_COMMAND_CHARACTERS - ENVELOPE;
+  const parts: TimelineEntry[][] = [];
+  let current: TimelineEntry[] = [];
 
-  for (const step of steps) {
-    const withStep = [...current, step];
-    // The wrapper the add-on will receive, so the budget covers the keys as well as the steps.
-    const length = JSON.stringify({ take: 'tzz', part: 99, of: 99, steps: wire(withStep) }).length;
-    if (length > MAX_PART_CHARACTERS && current.length > 0) {
+  for (const entry of entries) {
+    const withEntry = [...current, entry];
+    if (JSON.stringify(withEntry).length > budget && current.length > 0) {
       parts.push(current);
-      current = [step];
+      current = [entry];
     } else {
-      current = withStep;
+      current = withEntry;
     }
   }
   if (current.length > 0) parts.push(current);
   return parts;
-}
-
-/**
- * The compact form the add-on reads: `[tick, [command, ...]]`.
- *
- * Positional rather than named because the key names repeat on every step, and the budget this
- * is fighting is measured in characters. The add-on is the only reader and it reads two slots.
- */
-function wire(steps: readonly CompiledStep[]): [number, string[]][] {
-  return steps.map((step) => [step.tick, [...step.commands]]);
 }
 
 /** The add-on's answer, or the reason it refused. */
@@ -147,7 +151,7 @@ export const cameraShoot = (bridge: WorldBridge) =>
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     handler: async (args) => {
       const compiled = compileTimeline(args);
-      const parts = partition(compiled.steps);
+      const parts = partition(flattenSteps(compiled.steps));
       const take = mintTake();
 
       // Loaded first, played second. The add-on cannot start a take it has not fully received,
@@ -170,7 +174,7 @@ export const cameraShoot = (bridge: WorldBridge) =>
               take,
               part: index,
               of: parts.length,
-              steps: wire(part),
+              entries: part,
             })
           )
         )

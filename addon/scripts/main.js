@@ -39,7 +39,7 @@ const TAG = 'MCPB';
  * A design decision was recorded as done on that basis and was not in effect in the game for a
  * day. `world.bridge_status` is the check.
  */
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 
 /**
  * The output path.
@@ -260,7 +260,7 @@ const handlers = {
     if (!pending || pending.take !== args.take) {
       pending = { take: args.take, of: args.of, parts: {} };
     }
-    pending.parts[args.part] = args.steps;
+    pending.parts[args.part] = args.entries;
     reply(id, { ok: true, take: args.take, have: Object.keys(pending.parts).length, of: pending.of });
   },
 
@@ -276,7 +276,12 @@ const handlers = {
       fail(id, 'no timeline loaded for take ' + args.take);
       return;
     }
-    const steps = [];
+    // Joined in part order, then regrouped. The parts are cut by *command* rather than by
+    // moment, because a single moment can hold sixteen commands - `restore` does - and a
+    // scriptevent was measured to carry only about 281 characters, with a dead connection as
+    // the penalty for going over. So a cut can land in the middle of a moment, and putting the
+    // pieces back is what makes where it landed invisible.
+    const entries = [];
     for (let part = 0; part < pending.of; part++) {
       const held = pending.parts[part];
       if (!held) {
@@ -284,9 +289,19 @@ const handlers = {
         pending = null;
         return;
       }
-      for (const step of held) steps.push(step);
+      for (const entry of held) entries.push(entry);
     }
     pending = null;
+
+    // Consecutive entries on the same tick are one moment. Order within a moment is kept, and
+    // has to be: `follow` puts a teleport before the camera move, and the other way round
+    // films the place the camera just left.
+    const steps = [];
+    for (const entry of entries) {
+      const last = steps[steps.length - 1];
+      if (last && last[0] === entry[0]) last[1].push(entry[1]);
+      else steps.push([entry[0], [entry[1]]]);
+    }
 
     // A second take replaces the first rather than overlapping it. Two timelines driving one
     // camera would interleave their commands and neither would be the sequence anyone asked

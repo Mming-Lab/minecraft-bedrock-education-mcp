@@ -18,7 +18,7 @@
 // permissions, the rounding of seconds onto ticks, and the one that matters most for a
 // recording - that nothing in a timeline says anything on screen.
 
-import { compileTimeline, EASE_IDS } from '../dist/camera/shots.js';
+import { compileTimeline, flattenSteps, regroupEntries, EASE_IDS } from '../dist/camera/shots.js';
 
 let passed = 0;
 let failed = 0;
@@ -307,6 +307,56 @@ test('nothing in a timeline says anything on screen', () => {
       `this would appear on screen during a take: ${command}`
     );
   }
+});
+
+// --- flattening, so a part can be cut anywhere ------------------------------------------------
+// Measured on Education Edition: a /scriptevent command line of 281 characters arrives and one
+// of 481 does not, and going over does not drop the request - it stops the connection answering
+// anything at all. A step is therefore too coarse a unit to split on: `restore` alone is
+// sixteen commands, about 670 characters, and no budget that small can hold one.
+
+test('flattening turns a step into one entry per command', () => {
+  const entries = flattenSteps([{ tick: 0, commands: ['a', 'b'] }, { tick: 40, commands: ['c'] }]);
+  assert(entries.length === 3, JSON.stringify(entries));
+  assert(JSON.stringify(entries[0]) === '[0,"a"]', JSON.stringify(entries[0]));
+  assert(JSON.stringify(entries[2]) === '[40,"c"]', JSON.stringify(entries[2]));
+});
+
+test('regrouping puts the steps back exactly as they were', () => {
+  const steps = [
+    { tick: 0, commands: ['a', 'b', 'c'] },
+    { tick: 40, commands: ['d'] },
+    { tick: 120, commands: ['e', 'f'] },
+  ];
+  const back = regroupEntries(flattenSteps(steps));
+  assert(JSON.stringify(back) === JSON.stringify(steps), JSON.stringify(back));
+});
+
+test('regrouping survives a split in the middle of a step', () => {
+  const steps = [{ tick: 0, commands: ['a', 'b', 'c', 'd'] }];
+  const entries = flattenSteps(steps);
+  const back = regroupEntries([...entries.slice(0, 2), ...entries.slice(2)]);
+  assert(JSON.stringify(back) === JSON.stringify(steps), JSON.stringify(back));
+});
+
+test('the order of commands within a tick is kept', () => {
+  // follow puts a teleport before the camera move; swapping them films the wrong place.
+  const steps = [{ tick: 0, commands: ['tp @s 1 2 3', 'camera @s set minecraft:free pos 1 2 3'] }];
+  const back = regroupEntries(flattenSteps(steps));
+  assert(back[0].commands[0].startsWith('tp '), JSON.stringify(back[0].commands));
+});
+
+test('a real take flattens to one entry per command, restore included', () => {
+  const compiled = compileTimeline({
+    shots: [{ kind: 'move', pos: AT, facing: LOOK, seconds: 2 }],
+    follow: true,
+    filming: true,
+    restore: true,
+  });
+  const entries = flattenSteps(compiled.steps);
+  const commands = compiled.steps.reduce((n, step) => n + step.commands.length, 0);
+  assert(entries.length === commands, `${entries.length} entries for ${commands} commands`);
+  assert(entries.every((entry) => entry.length === 2 && typeof entry[1] === 'string'), 'bad entry shape');
 });
 
 test('a target selector that is not a selector is rejected', () => {

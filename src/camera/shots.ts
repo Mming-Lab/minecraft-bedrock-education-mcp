@@ -312,6 +312,54 @@ export interface CompiledStep {
   readonly commands: readonly string[];
 }
 
+/**
+ * One command, and the tick it runs on.
+ *
+ * The unit a timeline is cut into when it is sent to the add-on, and the reason it is this
+ * small rather than a whole step. Measured on Education Edition: a `/scriptevent` command line
+ * of 281 characters arrives and one of 481 does not - and going over does not merely lose the
+ * request, it stops the connection answering anything at all. The 481-character attempt killed
+ * every later request in the same session, which is how the ceiling was found.
+ *
+ * A step is far too coarse to cut on against a budget that small. `restore` alone is sixteen
+ * commands, about 670 characters, and no part could ever hold it; a splitter that can only cut
+ * between steps would have to send it whole, and sending it whole kills the connection every
+ * time. Cut by command and any split point is legal.
+ */
+export type TimelineEntry = readonly [tick: number, command: string];
+
+/** A timeline as entries, in the order they run. */
+export function flattenSteps(steps: readonly CompiledStep[]): TimelineEntry[] {
+  const entries: TimelineEntry[] = [];
+  for (const step of steps) for (const command of step.commands) entries.push([step.tick, command]);
+  return entries;
+}
+
+/**
+ * Entries back into steps.
+ *
+ * Consecutive entries on the same tick become one step, which is what makes a split *inside* a
+ * step invisible: the parts are joined in order and regrouped, so where the cut fell does not
+ * survive into what gets played. Order within a tick is preserved, and has to be - `follow`
+ * puts a teleport before the camera move, and swapping them films the place the camera just
+ * left.
+ *
+ * The add-on does the same thing in five lines. This copy exists so the round trip can be
+ * tested without a game.
+ */
+export function regroupEntries(entries: readonly TimelineEntry[]): CompiledStep[] {
+  const steps: CompiledStep[] = [];
+  for (const [tick, command] of entries) {
+    const last = steps[steps.length - 1];
+    if (last && last.tick === tick) {
+      steps[steps.length - 1] = { tick, commands: [...last.commands, command] };
+    } else {
+      steps.push({ tick, commands: [command] });
+    }
+  }
+  return steps;
+}
+
 export interface CompiledTimeline {
   readonly steps: readonly CompiledStep[];
   readonly totalTicks: number;

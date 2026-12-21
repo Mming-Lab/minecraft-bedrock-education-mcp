@@ -107,21 +107,127 @@ export async function run(session, { log }) {
     const bridge = new BridgeClient(transport, { firstLineMs: 10000, quietMs: 2000 });
     const tools = new Map(toolsFor(bridge, runnerOver(session)).map((tool) => [tool.name, tool]));
 
-    // --- 0. is the add-on the one this server expects? ----------------------------------------
+    // --- 0. can the add-on in the game actually film? -----------------------------------------
+    //
+    // Asked as a capability rather than as a version number. `world.bridge_status` compares
+    // against the manifest it finds next to `dist/`, and this rig imports a *copy* of `dist`
+    // in `.rig-cache` with no `addon/` beside it - so `expectedVersion` reads "not installed"
+    // here however healthy the install is. Worth knowing, and not worth gating on.
+    //
+    // What does gate is whether `camstatus` answers at all. An add-on from before filming
+    // existed replies "no handler for camstatus", which is the exact fact this rig needs and
+    // cannot be wrong about.
     const status = await tools.get('world.bridge_status').handler({});
-    session.note('addon', status);
+    session.note('addon', {
+      ...status,
+      expected_version_not_readable_here:
+        'the rig imports a copy of dist/, so the manifest beside it is missing; ignore upToDate',
+    });
     if (!status.connected) {
       session.note('reading', 'The add-on did not answer, so nothing below could run.');
       return;
     }
-    if (!status.upToDate) {
+
+    let canFilm = false;
+    let filmingError = null;
+    try {
+      await tools.get('camera.status').handler({});
+      canFilm = true;
+    } catch (error) {
+      filmingError = error.message;
+    }
+    session.note('filming_handlers', { present: canFilm, error: filmingError });
+    if (!canFilm) {
       session.note(
         'reading',
-        `The add-on in the game is ${status.addonVersion} and filming needs ${status.expectedVersion}. ` +
-          'Pack folders are only scanned at launch, so the game has to be closed and reopened.'
+        `The add-on in the game is ${status.addonVersion} and has no filming handlers (${filmingError}). ` +
+          'Copy addon/ over and restart Minecraft — pack folders are only scanned at launch.'
       );
       return;
     }
+
+    // --- 1. what can a /scriptevent actually carry? -------------------------------------------
+    //
+    // Measured before anything else, because everything else depends on it and because the
+    // first attempt died here: a 1148-character camload drew no reply at all - no frame, not
+    // even a refusal.
+    //
+    // Two candidate causes, and they need separating rather than guessing between:
+    //
+    //   length - the command line has a ceiling the way a chat line does, or
+    //   spaces  - `/scriptevent <id> <message>` may not take a message containing spaces.
+    //
+    // Nothing in this project has ever sent a scriptevent whose payload had a space in it:
+    // the existing requests are JSON of numbers, like {"x":2,"y":-55,"z":-1}. A camload
+    // payload is full of them, because it carries command lines.
+    //
+    // So: a short one with spaces, a long one without, a long one with, and a ladder. The
+    // reply is the add-on's own `ping`-style answer, which only arrives if the whole command
+    // arrived.
+    const probes = [];
+    const tryLoad = async (label, steps) => {
+      const args = { take: 'probe', part: 0, of: 1, steps };
+      const line = `scriptevent mcp:camload probe ${JSON.stringify(args)}`;
+      let replied = false;
+      let statusCode = null;
+      let statusMessage = '';
+      try {
+        const reply = await session.command(line, { timeout: 6000 });
+        replied = !reply.timedOut && reply.body !== undefined;
+        statusCode = reply.body?.statusCode ?? null;
+        statusMessage = String(reply.body?.statusMessage ?? '').slice(0, 80);
+      } catch (error) {
+        statusMessage = `threw: ${error.message}`;
+      }
+      probes.push({
+        label,
+        command_characters: line.length,
+        has_spaces_in_payload: /\s/.test(JSON.stringify(args)),
+        game_answered: replied,
+        statusCode,
+        statusMessage,
+      });
+      return replied;
+    };
+
+    // Short, no spaces at all in the payload.
+    await tryLoad('short, no spaces', [[0, ['time']]]);
+    // Short, but the payload contains a space - the one difference from every request this
+    // project has ever sent.
+    await tryLoad('short, with a space', [[0, ['time set noon']]]);
+    // A ladder of lengths, every payload space-free, to find a length ceiling on its own.
+    for (const n of [200, 400, 600, 800, 1000, 1200]) {
+      const ok = await tryLoad(`padded to ~${n}, no spaces`, [[0, ['x'.repeat(n)]]]);
+      if (!ok) break;
+    }
+    // The same ladder with spaces, to see whether the ceiling moves.
+    for (const n of [200, 400, 600, 800, 1000, 1200]) {
+      const ok = await tryLoad(`padded to ~${n}, with spaces`, [[0, ['x '.repeat(Math.floor(n / 2))]]]);
+      if (!ok) break;
+    }
+
+    const arrived = probes.filter((p) => p.game_answered);
+    const spaceless = arrived.filter((p) => !p.has_spaces_in_payload);
+    const spaced = arrived.filter((p) => p.has_spaces_in_payload);
+    session.note('scriptevent_limit', {
+      probes,
+      longest_that_arrived_without_spaces: Math.max(0, ...spaceless.map((p) => p.command_characters)),
+      longest_that_arrived_with_spaces: Math.max(0, ...spaced.map((p) => p.command_characters)),
+      // The question this rig came to answer, stated so a reader does not have to infer it.
+      spaces_are_the_problem:
+        spaced.length === 0 && spaceless.length > 0
+          ? 'yes - nothing with a space in the payload came back'
+          : 'no - payloads with spaces did arrive',
+      max_part_characters_constant: 1200,
+    });
+
+    session.note(
+      'reading',
+      `A scriptevent arrived at up to ${Math.max(0, ...spaceless.map((p) => p.command_characters))} characters ` +
+        `without spaces in its payload and ${Math.max(0, ...spaced.map((p) => p.command_characters))} with them. ` +
+        'The server assumes 1200 and sends payloads full of spaces, so it has to change to whichever of those is real.'
+    );
+    return;
 
     const target = await session.command('querytarget @s', { timeout: 6000 });
     let player = null;

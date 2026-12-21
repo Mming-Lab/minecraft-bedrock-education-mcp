@@ -10,6 +10,7 @@ export * from './plan.js';
 export * from './rotate.js';
 export * from './batch.js';
 export * from './command.js';
+export * from './camera.js';
 
 import { buildTools } from './build.js';
 import { offlineBridge, worldTools, type WorldBridge } from './world.js';
@@ -22,6 +23,7 @@ import { planTools } from './plan.js';
 import { rotateTools } from './rotate.js';
 import { batchTools } from './batch.js';
 import { commandTools } from './command.js';
+import { cameraTools } from './camera.js';
 import {
   BlockStates,
   BuildOutcome,
@@ -140,12 +142,16 @@ export function toolsFor(bridge: WorldBridge, runner: CommandRunner = offlineRun
     // doing comes first, so the general one is what is left over rather than what is reached
     // for.
     ...commandTools(runner),
+    // After the world.* group and before assess.*: filming is something done to the world, and
+    // a model reading the list in order meets it alongside the other things that act on one,
+    // rather than among the tools that measure or draw.
+    ...cameraTools(bridge, runner),
     // After the reading tools, because measuring is what you do with a region once you can
     // read one.
     ...assessTools(bridge),
     // Last, and grouped like the rest. Drawing a plan is the one thing here that never talks
     // to the game at all, so it sits at the end rather than interleaved with the tools that do.
-    ...planTools(),
+    ...planTools(runner),
   ];
 }
 

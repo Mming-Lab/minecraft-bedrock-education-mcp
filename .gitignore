@@ -84,3 +84,6 @@ doc/
 
 # Copies of dist that live-probe rigs import, to dodge the ESM module cache.
 .rig-cache/
+
+# Scratch for superpowers plan execution (ledger, briefs, review packages)
+.superpowers/

@@ -76,6 +76,11 @@ jobs:
       - name: Building from layers
         run: node test/build-layers.test.mjs
 
+      # The decoder lives outside src/, so `npm run build` does not compile it. `npm test` builds
+      # it on the way past; run step by step, it has to be asked for.
+      - name: Build world records
+        run: npm run build:world-records
+
       # Decodes real records captured from a running Education Edition world - four
       # subchunks at four bit widths and three saved structures. No game, no database, no
       # network: the formats are pure functions over bytes, so they belong here.

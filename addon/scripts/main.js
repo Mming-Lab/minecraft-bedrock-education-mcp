@@ -39,7 +39,7 @@ const TAG = 'MCPB';
  * A design decision was recorded as done on that basis and was not in effect in the game for a
  * day. `world.bridge_status` is the check.
  */
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 
 /**
  * The output path.
@@ -228,7 +228,186 @@ const handlers = {
     }
     reply(id, { ok: true, name: block.typeId, size: container.size, items });
   },
+
+  // --- filming -------------------------------------------------------------------------------
+  //
+  // These three are the only handlers that are not a question with an answer. They exist
+  // because `camera ... ease 7` returns the moment the game receives it and interpolates for
+  // seven seconds afterwards: whoever sends the next shot has to wait, and the MCP server
+  // cannot. A model has no sleep, and a tool call that waited would hit the client's sixty
+  // second timeout long before a filmed sequence ended.
+  //
+  // So the waiting happens here, where `system.runTimeout` counts ticks exactly.
+  //
+  // Nothing in this section decides anything. The server compiles the whole timeline down to
+  // "at tick N, run these commands" and sends it; this plays it back without reading it. That
+  // is deliberate: this file only runs inside Minecraft, so anything it decided could not be
+  // tested, whereas the compiler on the server has a test for every rule.
+  //
+  // And nothing here says anything. `reply` is called once, when a timeline is accepted, and
+  // once more if someone asks. A progress line in the middle of a take would be in the
+  // recording.
+
+  /**
+   * One part of a timeline.
+   *
+   * Timelines arrive in parts for the same reason answers leave in parts: a single
+   * `/scriptevent` can only carry so much, and twenty shots of coordinates is past it. `of`
+   * is what makes a lost part detectable - without it a timeline missing its middle would
+   * play as a shorter sequence and look like a directing decision.
+   */
+  camload(id, args) {
+    if (!pending || pending.take !== args.take) {
+      pending = { take: args.take, of: args.of, parts: {} };
+    }
+    pending.parts[args.part] = args.steps;
+    reply(id, { ok: true, take: args.take, have: Object.keys(pending.parts).length, of: pending.of });
+  },
+
+  /**
+   * Play what was loaded.
+   *
+   * Answers immediately with what it is about to do, not with what happened. "Started" is the
+   * only honest thing to say at this point, and `camstatus` is how the rest is found out -
+   * after the take, so the question itself is not in the recording.
+   */
+  camshoot(id, args) {
+    if (!pending || pending.take !== args.take) {
+      fail(id, 'no timeline loaded for take ' + args.take);
+      return;
+    }
+    const steps = [];
+    for (let part = 0; part < pending.of; part++) {
+      const held = pending.parts[part];
+      if (!held) {
+        fail(id, 'take ' + args.take + ' is missing part ' + part + ' of ' + pending.of);
+        pending = null;
+        return;
+      }
+      for (const step of held) steps.push(step);
+    }
+    pending = null;
+
+    // A second take replaces the first rather than overlapping it. Two timelines driving one
+    // camera would interleave their commands and neither would be the sequence anyone asked
+    // for. Reported, because silently dropping the earlier one is the kind of thing that only
+    // shows up on playback.
+    const replaced = stopPlaying();
+
+    playing = {
+      take: args.take,
+      steps,
+      index: 0,
+      totalTicks: args.totalTicks || 0,
+      startedAt: system.currentTick,
+      handle: null,
+      failures: [],
+      dropped: 0,
+      done: false,
+    };
+    scheduleNext(steps.length > 0 ? steps[0][0] : 0);
+
+    reply(id, {
+      ok: true,
+      take: args.take,
+      // Counts, not the timeline. Echoing the steps back would be hundreds of characters and
+      // a chat line over about 505 vanishes whole, so the acknowledgement itself would be the
+      // thing that went missing.
+      steps: steps.length,
+      shots: args.shots || 0,
+      totalTicks: playing.totalTicks,
+      replaced,
+    });
+  },
+
+  /** Where the take got to, and anything that went wrong while nobody was being told. */
+  camstatus(id) {
+    if (!playing) {
+      reply(id, { ok: true, playing: false, take: null });
+      return;
+    }
+    reply(id, {
+      ok: true,
+      playing: !playing.done,
+      take: playing.take,
+      step: playing.index,
+      steps: playing.steps.length,
+      tick: system.currentTick - playing.startedAt,
+      totalTicks: playing.totalTicks,
+      failures: playing.failures,
+      dropped: playing.dropped,
+    });
+  },
+
+  /** Stop. The camera stays where the take left it; `restore` never runs. */
+  camstop(id) {
+    const at = playing ? system.currentTick - playing.startedAt : 0;
+    const stopped = stopPlaying();
+    reply(id, { ok: true, stopped, tick: at });
+  },
 };
+
+// --- the player piano ----------------------------------------------------------------------
+// A timeline being assembled, and a timeline being played. One of each: a camera is one
+// camera, and a second take means the first one is over.
+
+let pending = null;
+let playing = null;
+
+/** How many failed commands are named before the rest are only counted. */
+const MAX_NAMED_FAILURES = 32;
+
+function stopPlaying() {
+  if (!playing) return false;
+  if (playing.handle !== null) system.clearRun(playing.handle);
+  const wasRunning = !playing.done;
+  playing = null;
+  return wasRunning;
+}
+
+function scheduleNext(delayTicks) {
+  playing.handle = system.runTimeout(runStep, delayTicks < 0 ? 0 : delayTicks);
+}
+
+function runStep() {
+  if (!playing) return;
+  const step = playing.steps[playing.index];
+  if (!step) {
+    playing.done = true;
+    playing.handle = null;
+    return;
+  }
+
+  const player = world.getPlayers()[0];
+  for (const command of step[1]) {
+    try {
+      if (!player) throw new Error('nobody is in the world');
+      player.runCommand(command);
+    } catch (error) {
+      // Kept, not swallowed. A shot whose command was refused leaves the camera where the
+      // previous one put it, so the recording has a held frame where a move should be - which
+      // is invisible until someone watches it back and cannot explain the cut.
+      if (playing.failures.length < MAX_NAMED_FAILURES) {
+        playing.failures.push({
+          tick: step[0],
+          command: command,
+          error: String((error && error.message) || error),
+        });
+      } else {
+        playing.dropped++;
+      }
+    }
+  }
+
+  playing.index++;
+  const next = playing.steps[playing.index];
+  if (!next) {
+    playing.done = true;
+    playing.handle = null;
+    return;
+  }
+  scheduleNext(next[0] - step[0]);
+}
 
 system.afterEvents.scriptEventReceive.subscribe((event) => {
   if (!event.id.startsWith('mcp:')) return;

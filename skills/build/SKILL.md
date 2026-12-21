@@ -6,8 +6,8 @@ description: Minecraft Education / 統合版で、minecraft MCP サーバのツ�
 # Minecraft で建てる
 
 各ツールの引数と注意は、ツールの説明に書いてある。ここに書くのは **どの順番で、どれを選ぶか** だけ。
-ツール名はサーバが付けた名前（`build.cube` など）で書く。クライアントによっては前に
-`mcp__…minecraft__` が付いて見える。
+ツール名はサーバが付けた名前（`build.cube` など）で書く。Claude Code では点が `_` になり、前に
+`mcp__minecraft__` などが付いて見える（`build.cube` → `mcp__minecraft__build_cube`）。
 
 ## 0. つながっているか
 

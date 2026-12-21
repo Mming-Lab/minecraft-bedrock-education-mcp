@@ -1,0 +1,12 @@
+{
+  "name": "mming-lab",
+  "owner": { "name": "Mming-Lab" },
+  "description": "Minecraft Education tools from Mming-Lab.",
+  "plugins": [
+    {
+      "name": "minecraft-bedrock-education",
+      "source": "./",
+      "description": "Build and film in Minecraft Education: the MCP server, plus skills for the order to use its tools in."
+    }
+  ]
+}

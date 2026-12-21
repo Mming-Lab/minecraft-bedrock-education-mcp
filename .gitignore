@@ -87,3 +87,6 @@ doc/
 
 # Scratch for superpowers plan execution (ledger, briefs, review packages)
 .superpowers/
+
+# Lock taken by plugin/start.mjs while it builds a plugin install.
+.plugin-build.lock/

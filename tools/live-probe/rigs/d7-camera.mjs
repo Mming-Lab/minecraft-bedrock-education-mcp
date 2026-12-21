@@ -87,9 +87,16 @@ function runnerOver(session) {
   };
 }
 
-/** Three shots of two seconds each: long enough to time, short enough to sit through. */
-const SECONDS_PER_SHOT = 2;
-const SHOTS = 3;
+/**
+ * Four shots of five seconds: twenty seconds in total.
+ *
+ * Long enough that the question can actually be answered. A six-second take could not be: it
+ * takes about four seconds to hand a timeline over (two bridge round trips, each waiting out a
+ * quiet window), so "finished inside the window" was true whether the take lasted six seconds
+ * or none at all. Twenty seconds puts the take well clear of that constant.
+ */
+const SECONDS_PER_SHOT = 5;
+const SHOTS = 4;
 
 export async function run(session, { log }) {
   const control = session.events.length;
@@ -128,6 +135,20 @@ export async function run(session, { log }) {
       return;
     }
 
+    // The wire format changed at 0.4.0 (a timeline is cut by command now, not by moment), and
+    // a 0.3.0 add-on would take a camload, find no `entries` in it, and then refuse the take
+    // with "missing part 0" - which reads like a lost message rather than a stale pack. Named
+    // literally because `expectedVersion` cannot be read from the copied dist this rig imports.
+    const NEEDS = '0.4.0';
+    if (status.addonVersion !== NEEDS) {
+      session.note(
+        'reading',
+        `The add-on in the game is ${status.addonVersion} and this rig needs ${NEEDS}. ` +
+          'Copy addon/ over and restart Minecraft — pack folders are only scanned at launch.'
+      );
+      return;
+    }
+
     let canFilm = false;
     let filmingError = null;
     try {
@@ -146,89 +167,13 @@ export async function run(session, { log }) {
       return;
     }
 
-    // --- 1. what can a /scriptevent actually carry? -------------------------------------------
+    // The scriptevent ceiling is no longer measured here. It was, and the answer is in
+    // `src/tools/camera.ts`: 281 characters arrive, 481 do not, and going over stops the
+    // connection answering anything at all. Measuring it again would cost this connection,
+    // because the only way to find the edge is to go over it.
     //
-    // Measured before anything else, because everything else depends on it and because the
-    // first attempt died here: a 1148-character camload drew no reply at all - no frame, not
-    // even a refusal.
-    //
-    // Two candidate causes, and they need separating rather than guessing between:
-    //
-    //   length - the command line has a ceiling the way a chat line does, or
-    //   spaces  - `/scriptevent <id> <message>` may not take a message containing spaces.
-    //
-    // Nothing in this project has ever sent a scriptevent whose payload had a space in it:
-    // the existing requests are JSON of numbers, like {"x":2,"y":-55,"z":-1}. A camload
-    // payload is full of them, because it carries command lines.
-    //
-    // So: a short one with spaces, a long one without, a long one with, and a ladder. The
-    // reply is the add-on's own `ping`-style answer, which only arrives if the whole command
-    // arrived.
-    const probes = [];
-    const tryLoad = async (label, steps) => {
-      const args = { take: 'probe', part: 0, of: 1, steps };
-      const line = `scriptevent mcp:camload probe ${JSON.stringify(args)}`;
-      let replied = false;
-      let statusCode = null;
-      let statusMessage = '';
-      try {
-        const reply = await session.command(line, { timeout: 6000 });
-        replied = !reply.timedOut && reply.body !== undefined;
-        statusCode = reply.body?.statusCode ?? null;
-        statusMessage = String(reply.body?.statusMessage ?? '').slice(0, 80);
-      } catch (error) {
-        statusMessage = `threw: ${error.message}`;
-      }
-      probes.push({
-        label,
-        command_characters: line.length,
-        has_spaces_in_payload: /\s/.test(JSON.stringify(args)),
-        game_answered: replied,
-        statusCode,
-        statusMessage,
-      });
-      return replied;
-    };
-
-    // Short, no spaces at all in the payload.
-    await tryLoad('short, no spaces', [[0, ['time']]]);
-    // Short, but the payload contains a space - the one difference from every request this
-    // project has ever sent.
-    await tryLoad('short, with a space', [[0, ['time set noon']]]);
-    // A ladder of lengths, every payload space-free, to find a length ceiling on its own.
-    for (const n of [200, 400, 600, 800, 1000, 1200]) {
-      const ok = await tryLoad(`padded to ~${n}, no spaces`, [[0, ['x'.repeat(n)]]]);
-      if (!ok) break;
-    }
-    // The same ladder with spaces, to see whether the ceiling moves.
-    for (const n of [200, 400, 600, 800, 1000, 1200]) {
-      const ok = await tryLoad(`padded to ~${n}, with spaces`, [[0, ['x '.repeat(Math.floor(n / 2))]]]);
-      if (!ok) break;
-    }
-
-    const arrived = probes.filter((p) => p.game_answered);
-    const spaceless = arrived.filter((p) => !p.has_spaces_in_payload);
-    const spaced = arrived.filter((p) => p.has_spaces_in_payload);
-    session.note('scriptevent_limit', {
-      probes,
-      longest_that_arrived_without_spaces: Math.max(0, ...spaceless.map((p) => p.command_characters)),
-      longest_that_arrived_with_spaces: Math.max(0, ...spaced.map((p) => p.command_characters)),
-      // The question this rig came to answer, stated so a reader does not have to infer it.
-      spaces_are_the_problem:
-        spaced.length === 0 && spaceless.length > 0
-          ? 'yes - nothing with a space in the payload came back'
-          : 'no - payloads with spaces did arrive',
-      max_part_characters_constant: 1200,
-    });
-
-    session.note(
-      'reading',
-      `A scriptevent arrived at up to ${Math.max(0, ...spaceless.map((p) => p.command_characters))} characters ` +
-        `without spaces in its payload and ${Math.max(0, ...spaced.map((p) => p.command_characters))} with them. ` +
-        'The server assumes 1200 and sends payloads full of spaces, so it has to change to whichever of those is real.'
-    );
-    return;
-
+    // What this rig asks now is the question that ceiling was blocking: does a take last as
+    // long as it says it does?
     const target = await session.command('querytarget @s', { timeout: 6000 });
     let player = null;
     try {
@@ -268,12 +213,30 @@ export async function run(session, { log }) {
       restore: true,
     });
     const acceptedAfterMs = Date.now() - startedAt;
+    const acceptedAt = Date.now();
     session.note('accepted', { ...accepted, accepted_after_ms: acceptedAfterMs });
 
-    // The claim: accepting is fast and filming is not. If these are the same number, the take
-    // is being played synchronously somewhere and the whole design is not doing what it says.
     const expectedMs = (accepted.totalTicks / 20) * 1000;
-    await session.wait(expectedMs + 2000);
+
+    // --- the decisive reading: ask *during* the take -------------------------------------------
+    //
+    // Waiting out the whole take and finding it finished proves nothing - a take that ran
+    // instantly would look identical. What separates them is asking halfway: if the add-on is
+    // really counting ticks, it is still playing and is about halfway through. If the timeline
+    // was dumped into the game all at once, it finished long ago.
+    //
+    // The question costs a round trip, which is why the numbers below are compared loosely.
+    // Nothing about this disturbs the take; camera.status only reads.
+    await session.wait(expectedMs / 2);
+    const midAt = Date.now();
+    const midway = await tools.get('camera.status').handler({});
+    session.note('status_midway', {
+      ...midway,
+      asked_at_ms: midAt - acceptedAt,
+      expected_tick_about: Math.round(((midAt - acceptedAt) / 1000) * 20),
+    });
+
+    await session.wait(expectedMs / 2 + 3000);
     const elapsedMs = Date.now() - startedAt;
 
     const after = await tools.get('camera.status').handler({});
@@ -284,11 +247,15 @@ export async function run(session, { log }) {
       seconds_promised: accepted.roundedSeconds,
       accepted_after_ms: acceptedAfterMs,
       elapsed_ms: elapsedMs,
-      // Two seconds of slack were waited above, so anything close to the promise is a pass.
-      // What this is really looking for is an order-of-magnitude miss.
-      returned_before_filming_finished: acceptedAfterMs < expectedMs / 2,
-      finished: after.playing === false,
+      // The claim, stated so a reader does not have to infer it from the numbers.
+      still_playing_halfway: midway.playing === true,
+      midway_tick: midway.tick,
+      midway_step_of: `${midway.step}/${midway.stepCount}`,
+      finished_by_the_end: after.playing === false,
       reached_the_end: after.step === after.stepCount,
+      // A take that was dumped into the game rather than clocked would be finished by the time
+      // the halfway question was asked. This is the whole measurement.
+      the_add_on_is_keeping_time: midway.playing === true && after.playing === false,
     });
 
     session.note('failures', {
@@ -299,41 +266,6 @@ export async function run(session, { log }) {
       all_commands_accepted: after.failures.length === 0 && after.dropped === 0,
     });
 
-    // --- 2. how much does one scriptevent actually carry? -------------------------------------
-    //
-    // The number MAX_PART_CHARACTERS is guessing. Loads of growing size are sent straight at
-    // the add-on; the first that draws no reply is past the limit.
-    const measured = [];
-    for (const size of [500, 1000, 1500, 2000, 2500, 3000, 4000]) {
-      // A take of one step whose single command is a comment-like no-op padded to length. It
-      // is never played: only `camload` is called, and the take is abandoned.
-      const padding = 'x'.repeat(Math.max(0, size - 120));
-      let arrived = false;
-      try {
-        const reply = await bridge.request('camload', {
-          take: `probe${size}`,
-          part: 0,
-          of: 1,
-          steps: [[0, [`scriptevent probe:pad ${padding}`]]],
-        });
-        arrived = reply.header?.ok === true;
-      } catch (error) {
-        log?.(`camload at ${size} failed: ${error.message}`);
-      }
-      measured.push({ json_characters: size, reply_arrived: arrived });
-      if (!arrived) break;
-    }
-
-    const largestThatArrived = measured.filter((m) => m.reply_arrived).at(-1)?.json_characters ?? 0;
-    session.note('scriptevent_limit', {
-      attempts: measured,
-      largest_that_arrived: largestThatArrived,
-      // What src/tools/camera.ts currently assumes. A constant below the measurement is doing
-      // its job; one above it has never been exercised at the point where it matters.
-      max_part_characters_constant: 1200,
-      constant_is_safe: largestThatArrived >= 1200,
-    });
-
     // --- 3. leave the world as it was found ----------------------------------------------------
     await tools.get('camera.stop').handler({});
     const reset = await tools.get('camera.reset').handler({});
@@ -342,13 +274,14 @@ export async function run(session, { log }) {
     session.note(
       'reading',
       [
-        after.playing
-          ? 'The take had not finished when it was asked about, so the clock reading is not usable.'
-          : `The take finished. Promised ${accepted.roundedSeconds}s, took about ${Math.round(elapsedMs / 100) / 10}s including a 2s margin.`,
+        midway.playing === true && after.playing === false
+          ? `The add-on is keeping time: still playing at step ${midway.step}/${midway.stepCount}, tick ${midway.tick}, halfway through a ${accepted.roundedSeconds}s take, and finished by the end.`
+          : midway.playing === false
+            ? 'The take had already finished when asked halfway through. It is NOT being clocked - it ran as fast as the commands could be sent.'
+            : 'The take had still not finished well past its stated length. Something is holding it up.',
         after.failures.length || after.dropped
           ? `${after.failures.length + after.dropped} command(s) in the take were refused — see "failures".`
           : 'Every command in the take was accepted.',
-        `A scriptevent carried ${largestThatArrived} characters of JSON; the server assumes 1200.`,
       ].join(' ')
     );
   } finally {

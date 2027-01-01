@@ -108,8 +108,8 @@ export async function run(session, { log }) {
     const call = (name, args) => tools.get(name).handler(args);
 
     const status = await call('world.bridge_status', {});
-    if (!status.connected || status.addonVersion !== '0.4.0') {
-      session.note('reading', `add-on is ${status.addonVersion}; this rig needs 0.4.0 and a connection.`);
+    if (!status.connected || status.addonVersion !== '0.5.0') {
+      session.note('reading', `add-on is ${status.addonVersion}; this rig needs 0.5.0 and a connection.`);
       return;
     }
 
@@ -173,8 +173,8 @@ export async function run(session, { log }) {
     session.note('placed_dome', {
       blocks: built.blockCount,
       commands: built.commandCount,
-      unsent: built.unsent.length,
-      negative: built.negative.length,
+      unsent: built.unsentCount,
+      negative: built.negativeCount,
     });
 
     // --- 3. four pillars from one plan ----------------------------------------------------------
@@ -246,7 +246,7 @@ export async function run(session, { log }) {
         after.failures.length || after.dropped
           ? `${after.failures.length + after.dropped} command(s) were refused — see after_the_take.`
           : 'Nothing was refused.',
-        built.unsent.length ? `${built.unsent.length} build command(s) never reached the game.` : '',
+        built.unsentCount ? `${built.unsentCount} build command(s) never reached the game.` : '',
       ]
         .filter(Boolean)
         .join(' ')

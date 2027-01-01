@@ -13,7 +13,7 @@ export * from './command.js';
 export * from './camera.js';
 
 import { buildTools } from './build.js';
-import { offlineBridge, worldTools, type WorldBridge } from './world.js';
+import { offlineBridge, readHeightLimits, worldTools, type WorldBridge } from './world.js';
 import { layerTools } from './layers.js';
 import { playerTools } from './players.js';
 import { cloneTools } from './clone.js';
@@ -25,6 +25,8 @@ import { batchTools } from './batch.js';
 import { commandTools } from './command.js';
 import { cameraTools } from './camera.js';
 import {
+  NOTHING_SENT,
+  reportSending,
   BlockStates,
   BuildOutcome,
   DryRunFlag,
@@ -80,16 +82,14 @@ function building(tool: AnyToolDefinition, runner: CommandRunner): AnyToolDefini
         // Nothing reaches the game. The point is plan.preview: a picture costs milliseconds
         // and a read of the same region costs minutes, so the cheap look has to come first or
         // it is not a loop a model can afford to run.
-        return { ...summary, planId, commandCount: 0, unsent: [], negative: [], placed: false };
+        return { ...summary, planId, ...NOTHING_SENT, placed: false };
       }
 
       const report = await placeGroups(runner, [{ block, positions: plan.positions }]);
       return {
         ...summary,
         planId,
-        commandCount: report.commandCount,
-        unsent: report.unsent,
-        negative: report.negative,
+        ...reportSending(report),
         placed: true,
       };
     },
@@ -119,7 +119,13 @@ export const offlineRunner: CommandRunner = {
  * comes before reading because that is the order a lesson goes in, and the two groups are
  * never interleaved.
  */
-export function toolsFor(bridge: WorldBridge, runner: CommandRunner = offlineRunner): readonly AnyToolDefinition[] {
+export function toolsFor(bridge: WorldBridge, commands: CommandRunner = offlineRunner): readonly AnyToolDefinition[] {
+  // The one thing placing needs from the add-on, and only for a build outside the ordinary
+  // heights. Joined here so that no building tool has to know there is a bridge.
+  const runner: CommandRunner = {
+    run: (commandLine) => commands.run(commandLine),
+    heightLimits: () => readHeightLimits(bridge),
+  };
   return [
     ...buildTools.map((tool) => building(tool as AnyToolDefinition, runner)),
     ...layerTools(runner),

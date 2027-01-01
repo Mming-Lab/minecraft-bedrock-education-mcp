@@ -312,11 +312,19 @@ await test('plan.move shifts the shape and reports cells that left the world', a
 
   const result = await tool(runner, 'plan.move').handler({
     planId: pair,
-    by: { x: 0, y: 300, z: 0 },
+    by: { x: 0, y: 450, z: 0 },
   });
 
   assert(result.blockCount === 1, `blockCount ${result.blockCount}`);
   assert(result.outOfWorld === 1, `outOfWorld ${result.outOfWorld}`);
+});
+
+await test('plan.move goes down as far as it goes up', async () => {
+  // The offset borrowed the schema of a coordinate, so 64 was the furthest anything could come
+  // down while 320 was allowed up. Through the schema, because that is where it was refused.
+  const { by } = tool(fakeRunner(), 'plan.move').inputSchema;
+  for (const y of [-1023, -100, 100, 1023]) assert(by.safeParse({ x: 0, y, z: 0 }).success, `y ${y} was refused`);
+  assert(!by.safeParse({ x: 0, y: -1024, z: 0 }).success, 'further than any world is tall');
 });
 
 await test('none of the four send a single command', async () => {

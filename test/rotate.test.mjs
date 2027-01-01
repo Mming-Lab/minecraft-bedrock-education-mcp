@@ -209,5 +209,16 @@ await test('an unknown plan says what to do about it', async () => {
   );
 });
 
+await test('turning a very large plan reports it, rather than failing after placing it', async () => {
+  // Worse than the same mistake in build.batch: the bounds were worked out after the blocks
+  // had gone in, so the call reported an error for a shape that was standing in the world.
+  resetPlans();
+  const runner = fakeRunner();
+  const planId = storePlan(geometry.cuboid({ x: 0, y: 0, z: 0 }, { x: 99, y: 19, z: 99 }, false), 'build.cube', { id: 'stone' });
+  const result = await tool(runner).handler({ planId, origin: ORIGIN, axis: 'y', degrees: 180 });
+  assert.equal(result.blockCount, 200_000);
+  assert.deepEqual(result.bounds, { min: { x: -99, y: 0, z: -99 }, max: { x: 0, y: 19, z: 0 } });
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

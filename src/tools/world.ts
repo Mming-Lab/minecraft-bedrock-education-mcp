@@ -35,7 +35,7 @@
 
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
-import { BridgeProtocolError, type Assembled } from '../bridge/index.js';
+import { BridgeProtocolError, listFrom, type Assembled } from '../bridge/index.js';
 import { toLayers, type LayeredRegion } from '../world/layers.js';
 import { BlockCoordinate, defineTool, type AnyToolDefinition } from './types.js';
 
@@ -79,6 +79,29 @@ function headerOf(reply: Assembled, expected: readonly string[] = []): AddonRepl
     if (!expected.includes(error)) throw new Error(error);
   }
   return header;
+}
+
+/** The add-on's heights, leaving out any dimension it could not ask about. */
+function heightsFrom(header: AddonReply): Record<string, { min: number; max: number }> {
+  const heights: Record<string, { min: number; max: number }> = {};
+  for (const [dimension, range] of Object.entries(header.heights ?? {})) {
+    if (!Array.isArray(range) || !range.every(Number.isInteger) || range.length !== 2) continue;
+    heights[dimension] = { min: range[0] as number, max: range[1] as number };
+  }
+  return heights;
+}
+
+/**
+ * How high the connected world goes, for deciding whether a build fits at all.
+ *
+ * The widest dimension rather than the one being built in, which is the player's and is not
+ * known here. A build too tall for the nether still goes out and is answered by the game;
+ * guessing the dimension wrongly would refuse a build that was fine.
+ */
+export async function readHeightLimits(bridge: WorldBridge): Promise<{ min: number; max: number } | null> {
+  const ranges = Object.values(heightsFrom(headerOf(await bridge.request('ping'))));
+  if (ranges.length === 0) return null;
+  return { min: Math.min(...ranges.map((r) => r.min)), max: Math.max(...ranges.map((r) => r.max)) };
 }
 
 // --- is anything on the other end? ------------------------------------------------------------
@@ -125,6 +148,9 @@ export const worldBridgeStatus = (bridge: WorldBridge) =>
       expectedVersion: z.string().describe('What this server was written against.'),
       upToDate: z.boolean().describe('False means the game is running an older script than the files on disk.'),
       players: z.number().int().describe('How many players are in the world.'),
+      heights: z
+        .record(z.string(), z.object({ min: z.number().int(), max: z.number().int() }))
+        .describe('Lowest and highest block of each dimension, as the game reports them. Empty when it could not be asked.'),
       tick: z.number().int().describe("The world's tick counter — proof the answer is live."),
       advice: z
         .string()
@@ -146,6 +172,7 @@ export const worldBridgeStatus = (bridge: WorldBridge) =>
           expectedVersion: expected,
           upToDate,
           players: Number(header.players ?? 0),
+          heights: heightsFrom(header),
           tick: Number(header.tick ?? 0),
           advice: upToDate
             ? null
@@ -163,6 +190,7 @@ export const worldBridgeStatus = (bridge: WorldBridge) =>
           expectedVersion: expected,
           upToDate: false,
           players: 0,
+          heights: {},
           tick: 0,
           advice: error instanceof Error ? error.message : String(error),
         };
@@ -412,7 +440,7 @@ export const worldEntities = (bridge: WorldBridge) =>
       return {
         total: Number(header.total ?? 0),
         returned: Number(header.returned ?? 0),
-        entities: (header.entities ?? []) as unknown[],
+        entities: listFrom(reply, 'entities'),
       };
     },
   });
@@ -467,7 +495,7 @@ export const worldContainer = (bridge: WorldBridge) =>
         status: 'read' as const,
         block: String(header.name),
         size: Number(header.size ?? 0),
-        items: (header.items ?? []) as unknown[],
+        items: listFrom(reply, 'items'),
       };
     },
   });

@@ -193,7 +193,7 @@ export async function run(session, { log, dump }) {
       blockCount: built.blockCount,
       commandCount: built.commandCount,
       unsent: built.unsent,
-      negative: built.negative.length,
+      negative: built.negativeCount,
       negative_sample: built.negative[0]?.statusMessage ?? null,
     });
     await session.wait(500);

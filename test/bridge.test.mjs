@@ -221,5 +221,24 @@ await test('the listener is removed whether the request works or not', async () 
   addon.say('[Kai_U] MCPB|zzzz|{"ok":true}');
 });
 
+await test('an answer is handed over when its last line lands, not after a pause', async () => {
+  // quietMs is for an answer that stops short. Waiting it out on a complete one put a second
+  // and a half on every read, against a median of 171ms for the read itself.
+  const single = fakeAddon((_, id) => [`[Kai_U] MCPB|${id}|{"ok":true,"name":"stone"}`]);
+  const split = fakeAddon((_, id) => [
+    `[Kai_U] MCPB|${id}.1|{"part":1}`,
+    `[Kai_U] MCPB|${id}|{"ok":true,"parts":2}`,
+    `[Kai_U] MCPB|${id}.0|{"part":0}`,
+  ]);
+  const empty = fakeAddon((_, id) => [`[Kai_U] MCPB|${id}|{"ok":true,"parts":0}`]);
+  for (const [addon, parts] of [[single, 0], [split, 2], [empty, 0]]) {
+    const client = new BridgeClient(addon.transport, { firstLineMs: 3000, quietMs: 3000 });
+    const started = performance.now();
+    const answer = await client.request('getblock');
+    assert.equal(answer.parts.length, parts);
+    assert.ok(performance.now() - started < 1000, `took ${Math.round(performance.now() - started)}ms`);
+  }
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

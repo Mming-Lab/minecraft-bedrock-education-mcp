@@ -218,10 +218,10 @@ test('a block id with a smuggled command argument is rejected at the schema', ()
   }
 });
 
-test('coordinates outside the world are rejected at the schema', () => {
+test('coordinates outside any world are rejected at the schema', () => {
   assert.throws(
     () => call('build.cube', {
-      corner1: { x: 0, y: -100, z: 0 }, corner2: { x: 1, y: 1, z: 1 }, block: 'stone',
+      corner1: { x: 0, y: -600, z: 0 }, corner2: { x: 1, y: 1, z: 1 }, block: 'stone',
     })
   );
 });

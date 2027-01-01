@@ -211,5 +211,110 @@ await test('a build with nothing connected says how to connect', async () => {
   );
 });
 
+await test('a build the game answered negatively throughout does not read as a finished one', async () => {
+  // Every fill of a hollow sphere in an unloaded chunk. This came back as `placed: true` with
+  // 464,498 characters of identical refusals, filed under "usually harmless".
+  const runner = fakeRunner({
+    answer: (commandLine) => ({ commandLine, statusCode: -2147352576, statusMessage: 'ワールドの外にあるブロックにはアクセスできません' }),
+  });
+  const tools = new Map(toolsFor(offlineBridge, runner).map((tool) => [tool.name, tool]));
+  const result = await tools.get('build.sphere').handler({ center: { x: 0, y: 64, z: 0 }, radius: 16, block: 'stone', hollow: true });
+
+  assert.ok(result.commandCount > 500);
+  assert.equal(result.negativeCount, result.commandCount, 'the count is exact even though the list is not');
+  assert.deepEqual(result.negativeCodes, [{ statusCode: -2147352576, count: result.commandCount }]);
+  assert.ok(result.negative.length <= 5);
+  assert.equal(result.negative[0].statusCode, -2147352576);
+  assert.match(result.advice, /world\.read_region/);
+  assert.ok(JSON.stringify(result).length < 4000, `${JSON.stringify(result).length} characters`);
+});
+
+await test('the examples show each kind of answer before repeating one', async () => {
+  let n = 0;
+  const runner = fakeRunner({
+    answer: (commandLine) => ({ commandLine, statusCode: ++n === 30 ? -7 : n <= 20 ? -5 : 0, statusMessage: 'x' }),
+  });
+  const tools = new Map(toolsFor(offlineBridge, runner).map((tool) => [tool.name, tool]));
+  const result = await tools.get('build.sphere').handler({ center: { x: 0, y: 64, z: 0 }, radius: 8, block: 'stone', hollow: true });
+
+  assert.equal(result.negativeCount, 21);
+  assert.deepEqual(result.negativeCodes, [{ statusCode: -5, count: 20 }, { statusCode: -7, count: 1 }]);
+  assert.ok(result.negative.some((entry) => entry.statusCode === -7), 'the rare answer was crowded out');
+  assert.equal(result.advice, null, 'some negative answers are ordinary and need no advice');
+});
+
+await test('commands that never left are counted in full and called out', async () => {
+  let n = 0;
+  const runner = fakeRunner({
+    answer: (commandLine) => (++n > 10 ? new Error('socket closed') : { commandLine, statusCode: 0, statusMessage: '' }),
+  });
+  const tools = new Map(toolsFor(offlineBridge, runner).map((tool) => [tool.name, tool]));
+  const result = await tools.get('build.sphere').handler({ center: { x: 0, y: 64, z: 0 }, radius: 8, block: 'stone', hollow: true });
+
+  assert.equal(result.unsentCount, result.commandCount - 10);
+  assert.ok(result.unsent.length <= 5);
+  assert.match(result.advice, /never reached the game/);
+});
+
+await test('more commands than a call can take arguments are still all sent', async () => {
+  let sent = 0;
+  const runner = { run: async (commandLine) => (sent++, { commandLine, statusCode: 0, statusMessage: '' }) };
+  const report = await placeBlocks(runner, scattered(200_000), 'stone');
+  assert.equal(report.commandCount, 200_000);
+  assert.equal(sent, 200_000);
+});
+
+console.log('\nhow high the world goes');
+
+const column = (from, to) => ({ corner1: { x: 0, y: from, z: 0 }, corner2: { x: 0, y: to, z: 0 }, block: 'stone' });
+/** A bridge whose add-on reports these heights, and counts how often it was asked. */
+const worldOf = (heights) => {
+  const bridge = { asked: 0, request: async () => (bridge.asked++, { header: { ok: true, ...(heights && { heights }) }, parts: [] }) };
+  return bridge;
+};
+const cubeIn = (bridge, runner) => toolsFor(bridge, runner).find((tool) => tool.name === 'build.cube');
+const ORDINARY = { overworld: [-64, 319], nether: [0, 127], the_end: [0, 255] };
+
+await test('an ordinary build does not ask the add-on anything', async () => {
+  const [bridge, runner] = [worldOf(ORDINARY), fakeRunner()];
+  const result = await cubeIn(bridge, runner).handler(column(-64, 319));
+  assert.equal(bridge.asked, 0);
+  assert.equal(result.blockCount, 384);
+});
+
+await test('a world made taller by a pack can be built in to its real top', async () => {
+  const [bridge, runner] = [worldOf({ ...ORDINARY, overworld: [-512, 511] }), fakeRunner()];
+  const result = await cubeIn(bridge, runner).handler(column(-512, 511));
+  assert.equal(result.blockCount, 1024);
+  assert.equal(result.advice, null);
+});
+
+await test('past the real top is refused with the real limits, before anything is sent', async () => {
+  const [bridge, runner] = [worldOf(ORDINARY), fakeRunner()];
+  await assert.rejects(cubeIn(bridge, runner).handler(column(300, 329)), (error) => {
+    assert.match(error.message, /-64/);
+    assert.match(error.message, /319/);
+    assert.match(error.message, /10 /, 'it does not say how much was outside');
+    return true;
+  });
+  assert.equal(runner.sent.length, 0);
+});
+
+await test('with no add-on to ask, it is sent and the doubt is passed on', async () => {
+  for (const bridge of [offlineBridge, worldOf(undefined)]) {
+    const runner = fakeRunner();
+    const result = await cubeIn(bridge, runner).handler(column(300, 329));
+    assert.equal(runner.sent.length, 1);
+    assert.match(result.advice, /add-on/);
+  }
+});
+
+await test('heights no pack can reach are refused by the schema', () => {
+  const { corner1 } = cubeIn(offlineBridge, fakeRunner()).inputSchema;
+  for (const [y, fits] of [[-512, true], [511, true], [-513, false], [512, false]]) {
+    assert.equal(corner1.safeParse({ x: 0, y, z: 0 }).success, fits, `y ${y}`);
+  }
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

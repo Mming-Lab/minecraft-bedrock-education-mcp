@@ -17,6 +17,7 @@ import {
   BridgeProtocolError,
   encodeRequest,
   parseLine,
+  promisedParts,
   type Assembled,
   type BridgeLine,
 } from './protocol.js';
@@ -66,6 +67,12 @@ export interface CommandOutcome {
  */
 export interface CommandRunner {
   run(commandLine: string): Promise<CommandOutcome>;
+  /**
+   * The lowest and highest block the connected world has, or null if nobody can say.
+   *
+   * Optional because only the add-on knows, and building is meant to work without one.
+   */
+  heightLimits?(): Promise<{ readonly min: number; readonly max: number } | null>;
 }
 
 export interface BridgeOptions {
@@ -78,7 +85,9 @@ export interface BridgeOptions {
    */
   readonly firstLineMs?: number;
   /**
-   * How long to wait after the last line before deciding an answer is finished.
+   * How long to wait after a line before deciding the rest of an answer is not coming.
+   *
+   * Only an answer that stops short waits this out; a complete one is returned at once.
    *
    * A 4096-block read arrived as 172 lines in 3.7 seconds, so lines come far faster than
    * this; the gap only has to outlast a stall, not the whole answer.
@@ -138,6 +147,8 @@ export class BridgeClient {
   async request(action: string, args: Record<string, unknown> = {}): Promise<Assembled> {
     const id = nextId();
     const lines: BridgeLine[] = [];
+    const arrived = new Set<number>();
+    let expected: number | null = null;
 
     let settle: (() => void) | null = null;
     let failure: Error | null = null;
@@ -166,9 +177,19 @@ export class BridgeClient {
       if (line === null || line.id !== id) return;
 
       lines.push(line);
+      if (line.part === null) expected = promisedParts(line.payload);
+      else arrived.add(line.part);
 
-      // Each line resets the clock. An answer arrives as a burst, so the gap between lines is
-      // a far better end-of-message signal than any fixed total.
+      // The header says how many parts there are, so a whole answer is known to be whole the
+      // moment its last line lands. Waiting out the quiet period regardless put 1.5 seconds on
+      // every read, against a median of 171ms for the read itself.
+      if (expected !== null && arrived.size >= expected) {
+        stopWaiting();
+        return;
+      }
+
+      // Still short. Each line resets the clock: an answer arrives as a burst, so the gap
+      // between lines is a far better sign that the rest is lost than any fixed total.
       if (quietTimer !== null) clearTimeout(quietTimer);
       quietTimer = setTimeout(stopWaiting, this.quietMs);
     });

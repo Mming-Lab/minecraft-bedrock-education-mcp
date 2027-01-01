@@ -35,7 +35,7 @@ import { formatBlock, normalizeBlockId, type BlockSpec } from '../commands/index
 import { placeGroups, type BlockGroup } from '../execute/placer.js';
 import type { Position } from '../geometry/index.js';
 import { AIR_SYMBOL, UNKNOWN_SYMBOL } from '../world/layers.js';
-import { BlockCoordinate, BlockWithStates, defineTool, type AnyToolDefinition } from './types.js';
+import { SendReport, reportSending, BlockCoordinate, BlockWithStates, defineTool, type AnyToolDefinition } from './types.js';
 
 /**
  * The most cells a grid may describe.
@@ -99,9 +99,7 @@ export const buildLayersTool = (runner: CommandRunner) =>
       kinds: z
         .array(z.object({ block: z.string(), count: z.number().int() }))
         .describe('What was placed, commonest first.'),
-      commandCount: z.number().int(),
-      unsent: z.array(z.object({ commandLine: z.string(), reason: z.string() })),
-      negative: z.array(z.object({ commandLine: z.string(), statusMessage: z.string() })),
+      ...SendReport,
     },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
     handler: async ({ origin, palette, layers }) => {
@@ -201,9 +199,7 @@ export const buildLayersTool = (runner: CommandRunner) =>
         kinds: groups
           .map((group) => ({ block: formatBlock(group.block), count: group.positions.length }))
           .sort((a, b) => b.count - a.count || (a.block < b.block ? -1 : 1)),
-        commandCount: report.commandCount,
-        unsent: report.unsent,
-        negative: report.negative,
+        ...reportSending(report),
       };
     },
   });

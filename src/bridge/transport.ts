@@ -35,6 +35,8 @@
  * so the default here follows socket-be's.
  */
 
+import type { IncomingMessage } from 'node:http';
+import { networkInterfaces } from 'node:os';
 import { Server, ServerEvent, type World } from 'socket-be';
 import type { BridgeTransport, CommandOutcome, CommandRunner } from './client.js';
 
@@ -45,14 +47,65 @@ export interface SocketBridgeOptions {
   /** Defaults to {@link DEFAULT_PORT}. Pass 0 to have the OS pick one - useful in tests. */
   readonly port?: number;
   /**
-   * Which interface to listen on. Left unset, `ws` binds all of them, which is what lets the
-   * classroom arrangement work: other machines connect to the teacher's (D-12).
+   * Which interface to listen on, and with it whether other machines may connect.
+   *
+   * Left unset, only a game on this machine is let in. The socket still binds every interface:
+   * binding loopback would mean choosing between 127.0.0.1 and ::1, and which one the game
+   * tries for `localhost` is not something to get wrong silently. Who may connect is decided
+   * on arrival instead - see {@link refusalFor}.
+   *
+   * Naming a host turns that check off, so the classroom arrangement, where other machines
+   * connect to the teacher's (D-12), is `0.0.0.0`.
    */
   readonly host?: string;
   /** Must match the game's setting. See the note at the top of this file. */
   readonly disableEncryption?: boolean;
   /** How long a command may go unacknowledged. socket-be's own default is 10s. */
   readonly commandTimeoutMs?: number;
+  /** Told what was refused, for stderr. Never stdout. */
+  readonly log?: (line: string) => void;
+}
+
+function bareAddress(address: string): string {
+  return address.replace(/^::ffff:/i, '').replace(/%.*$/, '').toLowerCase();
+}
+
+/** Whether an address belongs to this machine, by loopback or by any of its own interfaces. */
+function isThisMachine(address: string | undefined): boolean {
+  if (address === undefined) return false;
+  const bare = bareAddress(address);
+  if (bare === '::1' || bare.startsWith('127.')) return true;
+  return Object.values(networkInterfaces()).some((entries) =>
+    entries?.some((entry) => bareAddress(entry.address) === bare)
+  );
+}
+
+/** Whether an `Origin` names this socket itself, by a name that can only mean this machine. */
+function isOwnOrigin(origin: string, host: string | undefined): boolean {
+  try {
+    const url = new URL(origin);
+    return url.host === host && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Why a connection may not be the game, or null if it may.
+ *
+ * The first connection becomes the world: every command goes to it and its answers go to the
+ * model. Nothing checked who it was, and any page open in a browser on this machine can dial
+ * localhost. A browser always sends the page's `Origin` and a page cannot change it, so an
+ * origin other than this very address is a page. What the game sends has not been measured;
+ * nothing, or its own address, both pass.
+ */
+export function refusalFor(
+  from: { readonly address: string | undefined; readonly origin?: string | undefined; readonly host?: string | undefined },
+  otherMachines: boolean
+): 'a web page' | 'another machine' | null {
+  if (from.origin !== undefined && !isOwnOrigin(from.origin, from.host)) return 'a web page';
+  if (!otherMachines && !isThisMachine(from.address)) return 'another machine';
+  return null;
 }
 
 export class BridgeTransportError extends Error {
@@ -79,6 +132,7 @@ export class SocketBridgeTransport implements BridgeTransport, CommandRunner {
   private readonly encrypted: boolean;
   private world: World | null = null;
   private listenError: Error | null = null;
+  private refused: ReturnType<typeof refusalFor> = null;
 
   /** Resolves once the port is bound, so a caller can print it - or read it back from port 0. */
   readonly listening: Promise<void>;
@@ -91,7 +145,21 @@ export class SocketBridgeTransport implements BridgeTransport, CommandRunner {
     this.server = new Server({
       port: this.requestedPort,
       disableEncryption: !this.encrypted,
-      ...(options.host === undefined ? {} : { webSocketOptions: { host: options.host } }),
+      webSocketOptions: {
+        ...(options.host === undefined ? {} : { host: options.host }),
+        verifyClient: ({ req }: { req: IncomingMessage }) => {
+          const { origin, host } = req.headers;
+          const address = req.socket.remoteAddress;
+          const why = refusalFor({ address, origin, host }, options.host !== undefined);
+          if (why === null) return true;
+          this.refused = why;
+          options.log?.(
+            `Refused a connection from ${why} (address ${address}, origin ${JSON.stringify(origin ?? null)}).` +
+              (why === 'another machine' ? ' To allow other machines, start with --host 0.0.0.0.' : '')
+          );
+          return false;
+        },
+      },
     });
 
     // Nothing may be awaited between the line above and these handlers: the subscription list
@@ -131,6 +199,8 @@ export class SocketBridgeTransport implements BridgeTransport, CommandRunner {
     this.server.on(ServerEvent.WorldAdd, ({ world }) => {
       if (this.world !== null) return;
       this.world = world;
+      // Whatever was turned away before, it was not the game.
+      this.refused = null;
       for (const wake of [...this.waiting]) wake();
     });
 
@@ -171,7 +241,24 @@ export class SocketBridgeTransport implements BridgeTransport, CommandRunner {
         `and use that port in /connect. Building tools are unaffected.`
       );
     }
-    return `Minecraft is not connected. In the game, open the chat and run /connect localhost:${this.port}.`;
+    return (
+      `Minecraft is not connected. In the game, open the chat and run /connect localhost:${this.port}.` +
+      this.refusalNote()
+    );
+  }
+
+  /**
+   * Says that something was turned away, in case it was the game.
+   *
+   * Only what kind of thing it was. This text reaches the model, and the address a stranger
+   * gave for itself is the stranger's own words; the operator sees those on stderr.
+   */
+  private refusalNote(): string {
+    if (this.refused === null) return '';
+    return (
+      ` A connection from ${this.refused} was refused; the server's log says which.` +
+      (this.refused === 'another machine' ? ' If that was the game, start the server with --host 0.0.0.0.' : '')
+    );
   }
 
   /**
@@ -205,7 +292,7 @@ export class SocketBridgeTransport implements BridgeTransport, CommandRunner {
                 : `no world connected within ${timeoutMs}ms. In the game, run /connect localhost:${this.port}. ` +
                   `If that was already done and nothing happened, check the encryption setting: this server ` +
                   `${this.encrypted ? 'negotiates encryption' : 'refuses encryption'}, and a game set the ` +
-                  `other way accepts the /connect and then stays silent.`
+                  `other way accepts the /connect and then stays silent.${this.refusalNote()}`
             )
           );
         }, timeoutMs);

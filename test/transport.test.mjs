@@ -16,10 +16,12 @@
 // detail that a `tell` arrives with no `[name]` prefix while a `say` arrives with one.
 
 import assert from 'node:assert/strict';
+import { networkInterfaces } from 'node:os';
+import { WebSocket } from 'ws';
 import { FakeGame, sleep } from './fake-game.mjs';
 
 import { BridgeClient } from '../dist/bridge/client.js';
-import { BridgeTransportError, SocketBridgeTransport } from '../dist/bridge/transport.js';
+import { BridgeTransportError, refusalFor, SocketBridgeTransport } from '../dist/bridge/transport.js';
 
 let passed = 0;
 let failed = 0;
@@ -244,6 +246,60 @@ await test('a port already in use does not take the process down', async () => {
 
   await second.close();
   await shutDown(first, null);
+});
+
+/** Opens a raw socket and says whether the server let it in. */
+function knock(port, { origin, address = '127.0.0.1' } = {}) {
+  return new Promise((resolve) => {
+    const ws = new WebSocket(`ws://${address}:${port}`, origin === undefined ? {} : { headers: { Origin: origin } });
+    ws.once('open', () => {
+      ws.close();
+      resolve(true);
+    });
+    ws.once('error', () => resolve(false));
+  });
+}
+
+await test('a web page cannot pose as the game', async () => {
+  // Any page open in a browser on this machine may dial localhost, and a browser always says
+  // which page it was. The first connection becomes the world, so letting one in gave it every
+  // command and left the real game with none.
+  const log = [];
+  const transport = await listen({ log: (line) => log.push(line) });
+  for (const origin of ['https://evil.example', 'null', `http://evil.example:${transport.port}`]) {
+    assert.equal(await knock(transport.port, { origin }), false, `${origin} was let in`);
+  }
+  assert.equal(transport.connected, false);
+  assert.match(log.join('\n'), /evil\.example/, 'the operator is not told what was refused');
+
+  // The page's own words must not reach the model, only the fact of it.
+  await assert.rejects(transport.run('list'), (error) => {
+    assert.match(error.message, /web page/);
+    assert.doesNotMatch(error.message, /evil/);
+    return true;
+  });
+
+  const game = await FakeGame.connect(transport.port);
+  await transport.whenConnected(2000);
+  await shutDown(transport, game);
+});
+
+await test('a client that names this very address as its origin is still let in', async () => {
+  const transport = await listen();
+  assert.equal(await knock(transport.port, { origin: `http://127.0.0.1:${transport.port}` }), true);
+  await shutDown(transport);
+});
+
+await test('this machine by any of its addresses, and no other machine, unless a host is given', () => {
+  const own = Object.values(networkInterfaces()).flat().map((entry) => entry.address);
+  for (const address of ['127.0.0.1', '::1', '::ffff:127.0.0.1', ...own, ...own.map((a) => `::ffff:${a}`)]) {
+    assert.equal(refusalFor({ address }, false), null, `${address} was refused`);
+  }
+  // TEST-NET, so it cannot be an address this machine really has.
+  assert.equal(refusalFor({ address: '203.0.113.9' }, false), 'another machine');
+  assert.equal(refusalFor({ address: undefined }, false), 'another machine');
+  assert.equal(refusalFor({ address: '203.0.113.9' }, true), null);
+  assert.equal(refusalFor({ address: '203.0.113.9', origin: 'https://evil.example' }, true), 'a web page');
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

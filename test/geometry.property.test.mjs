@@ -40,7 +40,7 @@ function property(name, ...args) {
 const MARGIN = 100;
 const centre = fc.record({
   x: fc.integer({ min: -1000, max: 1000 }),
-  y: fc.integer({ min: -64 + MARGIN, max: 320 - MARGIN }),
+  y: fc.integer({ min: -512 + MARGIN, max: 511 - MARGIN }),
   z: fc.integer({ min: -1000, max: 1000 }),
 });
 
@@ -117,7 +117,7 @@ property('no coordinate is emitted twice', anyShape, (shape) => {
 
 property('every coordinate is inside the world', anyShape, (shape) => {
   for (const p of shape.run()) {
-    if (p.y < -64 || p.y > 320) throw new Error(`${shape.name} emitted ${key(p)}`);
+    if (p.y < -512 || p.y > 511) throw new Error(`${shape.name} emitted ${key(p)}`);
   }
   return true;
 });

@@ -34,7 +34,7 @@
 
 import type { CommandOutcome, CommandRunner } from '../bridge/index.js';
 import { buildFillCommand, needsSupport, optimizeToBoxes, type BlockSpec, type Box } from '../commands/index.js';
-import type { Position } from '../geometry/index.js';
+import { ORDINARY_HEIGHTS, type Position } from '../geometry/index.js';
 
 /** How many commands may be in flight. Below the 100 that was measured to be safe. */
 export const MAX_IN_FLIGHT = 64;
@@ -54,7 +54,13 @@ export interface PlacementReport {
    * Reported, not judged: most of these are ordinary outcomes. A caller that wants to know
    * whether the blocks are there should read them.
    */
-  readonly negative: readonly { readonly commandLine: string; readonly statusMessage: string }[];
+  readonly negative: readonly {
+    readonly commandLine: string;
+    readonly statusCode: number;
+    readonly statusMessage: string;
+  }[];
+  /** Something the caller should know that no single command says. */
+  readonly note: string | null;
 }
 
 /**
@@ -119,6 +125,43 @@ export async function placeBlocks(
   return placeGroups(runner, [{ block, positions }]);
 }
 
+/**
+ * Refuses a build that leaves the world, and says so when it cannot tell.
+ *
+ * Only a shape outside the ordinary heights is worth a question, because asking is a round trip
+ * and, with no add-on, four seconds of waiting for nobody. Refused whole rather than clipped:
+ * a fill that crosses the edge is refused by the game in one piece, so what would be missing
+ * is not just the part outside.
+ */
+async function checkHeights(runner: CommandRunner, groups: readonly BlockGroup[]): Promise<string | null> {
+  const outside = (limits: { readonly min: number; readonly max: number }): number => {
+    let count = 0;
+    for (const group of groups) {
+      for (const { y } of group.positions) if (y < limits.min || y > limits.max) count++;
+    }
+    return count;
+  };
+
+  const unusual = outside(ORDINARY_HEIGHTS);
+  if (unusual === 0) return null;
+
+  // A bridge that cannot answer is not a reason to refuse: the building may well be possible.
+  const limits = (await runner.heightLimits?.().catch(() => null)) ?? null;
+  if (limits === null) {
+    return (
+      `${unusual} blocks are outside the ordinary heights, y=${ORDINARY_HEIGHTS.min} to ${ORDINARY_HEIGHTS.max}. ` +
+      'Whether this world goes that far could not be checked, because that needs an up-to-date add-on. Read the place back before calling it built.'
+    );
+  }
+
+  const lost = outside(limits);
+  if (lost === 0) return null;
+  throw new Error(
+    `this world runs from y=${limits.min} to y=${limits.max}, and ${lost} blocks of this would be outside it. ` +
+      'Nothing was placed. Move it, or make it shorter.'
+  );
+}
+
 /** One block and the positions it goes in. A shape has one of these; a layer grid has many. */
 export interface BlockGroup {
   readonly block: BlockSpec | string;
@@ -132,7 +175,8 @@ function waveFor(groups: readonly BlockGroup[]): { commands: string[]; blockCoun
   for (const group of groups) {
     if (group.positions.length === 0) continue;
     const packed = commandsFor(group.positions, group.block);
-    commands.push(...packed.commands);
+    // One at a time: spreading a long enough list into a call overflows the stack.
+    for (const command of packed.commands) commands.push(command);
     blockCount += packed.blockCount;
   }
   return { commands, blockCount };
@@ -166,6 +210,8 @@ export async function placeGroups(
   runner: CommandRunner,
   groups: readonly BlockGroup[]
 ): Promise<PlacementReport> {
+  const note = await checkHeights(runner, groups);
+
   const supporting: BlockGroup[] = [];
   const hanging: BlockGroup[] = [];
   for (const group of groups) {
@@ -185,7 +231,7 @@ export async function placeGroups(
   const blockCount = first.blockCount + second.blockCount;
 
   const unsent: { commandLine: string; reason: string }[] = [];
-  const negative: { commandLine: string; statusMessage: string }[] = [];
+  const negative: { commandLine: string; statusCode: number; statusMessage: string }[] = [];
 
   results.forEach((result, index) => {
     const commandLine = commands[index]!;
@@ -193,7 +239,9 @@ export async function placeGroups(
       unsent.push({ commandLine, reason: result.message });
       return;
     }
-    if (result.statusCode < 0) negative.push({ commandLine, statusMessage: result.statusMessage });
+    if (result.statusCode < 0) {
+      negative.push({ commandLine, statusCode: result.statusCode, statusMessage: result.statusMessage });
+    }
   });
 
   // Everything failed to send: that is not a partly-built shape, it is a missing connection,
@@ -202,5 +250,5 @@ export async function placeGroups(
     throw new Error(unsent[0]!.reason);
   }
 
-  return { blockCount, commandCount: commands.length, unsent, negative };
+  return { blockCount, commandCount: commands.length, unsent, negative, note };
 }

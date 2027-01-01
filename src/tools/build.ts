@@ -98,7 +98,7 @@ export const buildCylinder = defineTool({
   inputSchema: {
     center: centre.describe('Centre of the base layer.'),
     radius: z.number().int().min(1).max(64).describe('Radius of the circular cross-section.'),
-    height: z.number().int().min(1).max(384).describe('Number of layers. 1 gives a disc.'),
+    height: z.number().int().min(1).max(1024).describe('Number of layers. 1 gives a disc.'),
     axis: AxisSchema.optional(),
     block: BlockId,
     hollow: HollowFlag.optional(),
@@ -140,7 +140,7 @@ export const buildPrism = defineTool({
       .describe(
         'Corners of the polygon, relative to base. At least 3. For the "y" axis, u is east and v is south.'
       ),
-    height: z.number().int().min(1).max(384).describe('How many layers to extrude. 1 gives a flat slab.'),
+    height: z.number().int().min(1).max(1024).describe('How many layers to extrude. 1 gives a flat slab.'),
     axis: AxisSchema.optional(),
     block: BlockId,
     hollow: HollowFlag.optional(),
@@ -166,7 +166,7 @@ export const buildCone = defineTool({
   inputSchema: {
     center: centre.describe('Centre of the circular base.'),
     radius: z.number().int().min(1).max(64).describe('Radius at the base.'),
-    height: z.number().int().min(1).max(384).describe('Distance from the base to the tip.'),
+    height: z.number().int().min(1).max(1024).describe('Distance from the base to the tip.'),
     axis: AxisSchema.optional(),
     block: BlockId,
     hollow: HollowFlag.optional(),
@@ -228,7 +228,7 @@ export const buildRevolution = defineTool({
     shape: z
       .enum(['paraboloid', 'hyperboloid'])
       .describe('"paraboloid" widens with height like a dish; "hyperboloid" pinches in at the middle like an hourglass.'),
-    height: z.number().int().min(2).max(384).describe('Number of layers along the axis. At least 2.'),
+    height: z.number().int().min(2).max(1024).describe('Number of layers along the axis. At least 2.'),
     radius: z.number().int().min(1).max(64).describe('Paraboloid only: radius at the rim.').optional(),
     baseRadius: z.number().int().min(1).max(64).describe('Hyperboloid only: radius at both ends.').optional(),
     waistRadius: z.number().int().min(0).max(64).describe('Hyperboloid only: radius at the narrowest point. 0 gives a double cone.').optional(),
@@ -289,7 +289,7 @@ export const buildHelix = defineTool({
   inputSchema: {
     center: centre.describe('Centre of the base of the spiral.'),
     radius: z.number().int().min(1).max(64).describe('Distance from the axis to the curve.'),
-    height: z.number().int().min(1).max(384).describe('Rise over the whole spiral.'),
+    height: z.number().int().min(1).max(1024).describe('Rise over the whole spiral.'),
     turns: z.number().min(0.25).max(64).describe('Full revolutions over the height. Fractions are allowed.'),
     axis: AxisSchema.optional(),
     clockwise: z.boolean().optional().describe('Direction of the winding, seen looking along the axis.'),

@@ -281,5 +281,21 @@ await test('a ladder entry is sent after the wall it hangs on, whatever order it
   assert.ok(firstLadder > lastWall, `ladder went out first: ${JSON.stringify(runner.sent)}`);
 });
 
+await test('a batch of more blocks than a call can take arguments still works', async () => {
+  // The bounds were Math.min(...xs), which overflows the stack somewhere past 120,000. A
+  // radius-40 sphere beside anything else was enough, and the error said nothing about size.
+  resetPlans();
+  const runner = fakeRunner();
+  const result = await tool(runner).handler({
+    shapes: [
+      { type: 'sphere', center: P(0, 100, 0), radius: 40, block: 'stone' },
+      { type: 'cube', corner1: P(-50, 0, 0), corner2: P(-50, 0, 0), block: 'dirt' },
+    ],
+  });
+  assert.ok(result.blockCount > 200_000);
+  assert.deepEqual(result.bounds, { min: P(-50, 0, -40), max: P(40, 140, 40) });
+  assert.ok(runner.sent.length > 0);
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

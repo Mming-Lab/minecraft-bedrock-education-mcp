@@ -46,7 +46,17 @@ import type { BlockSpec } from '../commands/index.js';
 import { rotatePositions } from '../geometry/index.js';
 import { getPlan, storePlan } from '../plan/store.js';
 import { placeGroups } from '../execute/placer.js';
-import { AxisSchema, BlockCoordinate, BlockId, BlockStates, defineTool, type AnyToolDefinition } from './types.js';
+import {
+  AxisSchema,
+  BlockCoordinate,
+  BlockId,
+  BlockStates,
+  SendReport,
+  boundsOf,
+  defineTool,
+  reportSending,
+  type AnyToolDefinition,
+} from './types.js';
 
 export const buildRotateTool = (runner: CommandRunner) =>
   defineTool({
@@ -93,9 +103,7 @@ export const buildRotateTool = (runner: CommandRunner) =>
         .describe('How many blocks shared a destination with another. Always 0 for a right angle.'),
       bounds: z.object({ min: BlockCoordinate, max: BlockCoordinate }),
       block: z.string(),
-      commandCount: z.number().int(),
-      unsent: z.array(z.object({ commandLine: z.string(), reason: z.string() })),
-      negative: z.array(z.object({ commandLine: z.string(), statusMessage: z.string() })),
+      ...SendReport,
     },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
     handler: async ({ planId, origin, axis, degrees, block, states }) => {
@@ -124,10 +132,6 @@ export const buildRotateTool = (runner: CommandRunner) =>
             : { id: block, states };
       const placed = states === undefined ? chosen : { id: chosen.id, states };
 
-      const xs = turned.map((p: { x: number }) => p.x);
-      const ys = turned.map((p: { y: number }) => p.y);
-      const zs = turned.map((p: { z: number }) => p.z);
-
       const report = await placeGroups(runner, [{ block: placed, positions: turned }]);
       const newPlanId = storePlan(turned, 'build.rotate', chosen);
 
@@ -140,14 +144,9 @@ export const buildRotateTool = (runner: CommandRunner) =>
         blockCount: turned.length,
         sourceBlockCount: source.positions.length,
         lost: source.positions.length - turned.length,
-        bounds: {
-          min: { x: Math.min(...xs), y: Math.min(...ys), z: Math.min(...zs) },
-          max: { x: Math.max(...xs), y: Math.max(...ys), z: Math.max(...zs) },
-        },
+        bounds: boundsOf(turned),
         block: chosen.id,
-        commandCount: report.commandCount,
-        unsent: report.unsent,
-        negative: report.negative,
+        ...reportSending(report),
       };
     },
   });

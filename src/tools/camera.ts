@@ -36,7 +36,7 @@ import {
   flattenSteps,
   type TimelineEntry,
 } from '../camera/index.js';
-import type { CommandRunner } from '../bridge/index.js';
+import { listFrom, type CommandRunner } from '../bridge/index.js';
 import { defineTool, type AnyToolDefinition } from './types.js';
 import type { WorldBridge } from './world.js';
 
@@ -229,11 +229,12 @@ export const cameraStatus = (bridge: WorldBridge) =>
       dropped: z
         .number()
         .int()
-        .describe('Failures past the first 32, counted rather than named so the answer still fits in one message.'),
+        .describe('Failures past the first 32, counted rather than named.'),
     },
     annotations: { readOnlyHint: true, idempotentHint: false },
     handler: async () => {
-      const answer = answerOf(await bridge.request('camstatus'));
+      const reply = await bridge.request('camstatus');
+      const answer = answerOf(reply);
       return {
         playing: answer.playing === true,
         take: typeof answer.take === 'string' ? answer.take : null,
@@ -241,7 +242,7 @@ export const cameraStatus = (bridge: WorldBridge) =>
         stepCount: Number(answer.steps ?? 0),
         tick: Number(answer.tick ?? 0),
         totalTicks: Number(answer.totalTicks ?? 0),
-        failures: Array.isArray(answer.failures) ? (answer.failures as z.infer<typeof Failure>[]) : [],
+        failures: listFrom(reply, 'failures') as z.infer<typeof Failure>[],
         dropped: Number(answer.dropped ?? 0),
       };
     },

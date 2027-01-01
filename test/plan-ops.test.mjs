@@ -191,8 +191,8 @@ test('translate moves every cell', () => {
 });
 
 test('translate reports how many cells left the world', () => {
-  // Y tops out at 320, so this pushes one of the two out and keeps the other.
-  const { positions, outOfWorld } = translate([p(0, 0, 0), p(0, 100, 0)], p(0, 300, 0));
+  // No world goes past 511, so this pushes one of the two out and keeps the other.
+  const { positions, outOfWorld } = translate([p(0, 0, 0), p(0, 100, 0)], p(0, 450, 0));
   assert(positions.length === 1, `kept ${positions.length}, expected 1`);
   assert(outOfWorld === 1, `outOfWorld is ${outOfWorld}, expected 1`);
 });

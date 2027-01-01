@@ -39,7 +39,7 @@ const TAG = 'MCPB';
  * A design decision was recorded as done on that basis and was not in effect in the game for a
  * day. `world.bridge_status` is the check.
  */
-const VERSION = '0.4.0';
+const VERSION = '0.5.0';
 
 /**
  * The output path.
@@ -76,17 +76,123 @@ function reply(id, payload) {
 }
 
 function fail(id, error) {
-  reply(id, { ok: false, error: String((error && error.message) || error) });
+  reply(id, { ok: false, error: shorten(String((error && error.message) || error), 300) });
+}
+
+/**
+ * The longest line this sends, in bytes, counted from the tag.
+ *
+ * 481 characters arrived and 487 did not. Bytes rather than characters because which of the
+ * two the game counts has not been measured, and a name tag in Japanese is three times as many.
+ */
+const MAX_LINE_BYTES = 440;
+
+/** UTF-8 length. The script runtime has no TextEncoder. */
+function byteLength(text) {
+  let bytes = 0;
+  for (const char of text) {
+    const code = char.codePointAt(0);
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+  }
+  return bytes;
+}
+
+/** Cut to a number of bytes, with an ellipsis so that it shows. */
+function shorten(text, maxBytes) {
+  if (byteLength(text) <= maxBytes) return text;
+  let kept = '';
+  let bytes = 3;
+  for (const char of text) {
+    bytes += byteLength(char);
+    if (bytes > maxBytes) break;
+    kept += char;
+  }
+  return kept + '\u2026';
+}
+
+/**
+ * An answer that carries a list, over as many lines as it takes.
+ *
+ * A list in one line is an answer that disappears: seven sheep or eight stacks in a chest went
+ * past the limit, the line vanished whole, and the server reported an add-on that was not
+ * loaded. So each line is filled by measuring it, and the header says how many to expect.
+ */
+function replyList(id, header, items) {
+  // `MCPB|<id>.<part>|{"part":<part>,"items":[]}`, with room for a four-digit part.
+  const room = MAX_LINE_BYTES - byteLength(TAG + '|' + id + '.9999|{"part":9999,"items":[]}');
+  const groups = [];
+  let used = room;
+  for (const original of items) {
+    const item = fitted(original, room);
+    const size = byteLength(JSON.stringify(item)) + 1;
+    if (used + size > room) {
+      groups.push([]);
+      used = 0;
+    }
+    groups[groups.length - 1].push(item);
+    used += size;
+  }
+
+  reply(id, Object.assign({}, header, { parts: groups.length }));
+  groups.forEach((group, part) => reply(id + '.' + part, { part, items: group }));
+}
+
+/** An item that fits on a line by itself, its longest text cut down if that is what it takes. */
+function fitted(item, room) {
+  let copy = item;
+  while (byteLength(JSON.stringify(copy)) + 1 > room) {
+    let longest = null;
+    for (const key of Object.keys(copy)) {
+      if (typeof copy[key] !== 'string') continue;
+      if (longest === null || byteLength(copy[key]) > byteLength(copy[longest])) longest = key;
+    }
+    const size = longest === null ? 0 : byteLength(copy[longest]);
+    if (size < 8) return copy;
+    copy = Object.assign({}, copy, { [longest]: shorten(copy[longest], Math.floor(size * 0.75)) });
+  }
+  return copy;
+}
+
+/**
+ * The lowest and highest block of a dimension, or null where the game will not say.
+ *
+ * Asked rather than known, because a behaviour pack can change it. `heightRange.max` is the
+ * height above the top block - 320 in a world whose last block is 319 - and dimensions are cut
+ * in sixteens, so a multiple of sixteen is that and anything else would be a block.
+ */
+function heightsOf(dimension) {
+  try {
+    const { min, max } = dimension.heightRange;
+    return [min, max % 16 === 0 ? max - 1 : max];
+  } catch {
+    return null;
+  }
+}
+
+/** Refuses heights the dimension does not have, which are not chunks waiting to be loaded. */
+function requireHeights(dimension, name, low, high) {
+  const heights = heightsOf(dimension);
+  if (heights === null || (low >= heights[0] && high <= heights[1])) return;
+  const where = low === high ? 'y=' + low : 'y=' + low + ' to ' + high;
+  throw new Error(where + ' is outside the ' + name + ', which runs from y=' + heights[0] + ' to y=' + heights[1]);
 }
 
 const handlers = {
   /** Proves the pack is live, and which version of it is. */
   ping(id) {
+    const heights = {};
+    for (const name of ['overworld', 'nether', 'the_end']) {
+      try {
+        const range = heightsOf(world.getDimension(name));
+        if (range !== null) heights[name] = range;
+      } catch { /* a dimension this world does not have */ }
+    }
     reply(id, {
       ok: true,
       version: VERSION,
       tick: system.currentTick,
       players: world.getPlayers().length,
+      heights,
     });
   },
 
@@ -99,6 +205,7 @@ const handlers = {
    */
   getblock(id, args) {
     const dimension = world.getDimension(args.dimension || 'overworld');
+    requireHeights(dimension, args.dimension || 'overworld', args.y, args.y);
     const block = dimension.getBlock({ x: args.x, y: args.y, z: args.z });
     if (!block) {
       reply(id, { ok: false, error: 'chunk not loaded', x: args.x, y: args.y, z: args.z });
@@ -128,6 +235,7 @@ const handlers = {
    */
   readregion(id, args) {
     const dimension = world.getDimension(args.dimension || 'overworld');
+    requireHeights(dimension, args.dimension || 'overworld', args.y1, args.y2);
     const perMessage = args.perMessage || 24;
     const names = [];
     let missing = 0;
@@ -195,7 +303,7 @@ const handlers = {
       return record;
     });
 
-    reply(id, { ok: true, total: found.length, returned: entities.length, entities });
+    replyList(id, { ok: true, total: found.length, returned: entities.length }, entities);
   },
 
   /**
@@ -206,6 +314,7 @@ const handlers = {
    */
   container(id, args) {
     const dimension = world.getDimension(args.dimension || 'overworld');
+    requireHeights(dimension, args.dimension || 'overworld', args.y, args.y);
     const block = dimension.getBlock({ x: args.x, y: args.y, z: args.z });
     if (!block) {
       reply(id, { ok: false, error: 'chunk not loaded' });
@@ -226,7 +335,7 @@ const handlers = {
       const item = container.getItem(slot);
       if (item) items.push({ slot, type: item.typeId, amount: item.amount });
     }
-    reply(id, { ok: true, name: block.typeId, size: container.size, items });
+    replyList(id, { ok: true, name: block.typeId, size: container.size }, items);
   },
 
   // --- filming -------------------------------------------------------------------------------
@@ -341,7 +450,7 @@ const handlers = {
       reply(id, { ok: true, playing: false, take: null });
       return;
     }
-    reply(id, {
+    replyList(id, {
       ok: true,
       playing: !playing.done,
       take: playing.take,
@@ -349,9 +458,8 @@ const handlers = {
       steps: playing.steps.length,
       tick: system.currentTick - playing.startedAt,
       totalTicks: playing.totalTicks,
-      failures: playing.failures,
       dropped: playing.dropped,
-    });
+    }, playing.failures);
   },
 
   /** Stop. The camera stays where the take left it; `restore` never runs. */

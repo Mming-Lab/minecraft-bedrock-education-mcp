@@ -31,6 +31,9 @@ import { placeGroups } from '../execute/placer.js';
 import { renderPlan } from '../render/png.js';
 import type { CommandRunner } from '../bridge/index.js';
 import {
+  NOTHING_SENT,
+  reportSending,
+  BlockOffset,
   AxisSchema,
   BlockCoordinate,
   BlockId,
@@ -191,7 +194,7 @@ export const planPlace = (runner: CommandRunner) =>
       const { positions: _positions, ...summary } = summariseBuild(plan.positions, chosen.id);
 
       if (dryRun === true) {
-        return { ...summary, planId, commandCount: 0, unsent: [], negative: [], placed: false };
+        return { ...summary, planId, ...NOTHING_SENT, placed: false };
       }
 
       const report = await placeGroups(runner, [{ block: chosen, positions: plan.positions }]);
@@ -200,9 +203,7 @@ export const planPlace = (runner: CommandRunner) =>
         // The same id, not a new one. Nothing about the shape changed by placing it, and
         // minting a second handle for the same positions would only fill the store.
         planId,
-        commandCount: report.commandCount,
-        unsent: report.unsent,
-        negative: report.negative,
+        ...reportSending(report),
         placed: true,
       };
     },
@@ -369,13 +370,13 @@ export const planMove = defineTool({
     'Shift a shape that has already been worked out, giving a new plan somewhere else.',
     'Use it to place the same shape more than once — work a window frame out once, then move and place it along a wall — and to line up the pieces of a shape built from several plans before combining them.',
     'It moves the plan, not what is in the world. Nothing already built goes anywhere; to move real blocks use build.clone_region.',
-    'Blocks pushed outside the world are dropped, and the result says how many. The world is 384 blocks tall and that is the edge most moves find.',
+    'Blocks pushed past the limits of any world, y -512 to 511, are dropped, and the result says how many. Most worlds are shorter than that: plan.place checks the real one.',
     'It places nothing — build the result with plan.place.',
     'Do NOT use this to turn a shape. Turning is build.rotate, which is a different operation and reports its own losses.',
   ].join(' '),
   inputSchema: {
     planId: z.string().describe('The planId from a build.* result or an earlier plan.* result.'),
-    by: BlockCoordinate.describe('How far to move it on each axis. These are offsets, not a destination.'),
+    by: BlockOffset.describe('How far to move it on each axis. These are offsets, not a destination.'),
   },
   outputSchema: {
     ...PlanResultShape,

@@ -64,7 +64,7 @@ That writes `dist/index.js`, which is what the client spawns:
 | Flag | Variable | Default | |
 |---|---|---|---|
 | `--port N` | `MINECRAFT_MCP_PORT` | 19131 | What `/connect` dials |
-| `--host H` | `MINECRAFT_MCP_HOST` | all interfaces | Set to `127.0.0.1` to refuse other machines |
+| `--host H` | `MINECRAFT_MCP_HOST` | this machine only | Set to `0.0.0.0` to let a game on another machine connect |
 | `--no-encryption` | `MINECRAFT_MCP_NO_ENCRYPTION` | off | **See below** |
 
 **Encryption has to match the game, and a mismatch is silent.** If the game is set to refuse
@@ -156,12 +156,25 @@ reach for when the others are failing:
 | `upToDate: false` | The game is running an older add-on than the files on disk. **Close and reopen Minecraft**; reloading the world will not do it |
 | everything fine | The problem is in the request, and the failing tool will have said what |
 
-**A build that reports `negative` entries is usually fine.** Bedrock's status codes are not
+**A build that reports a few `negative` entries is usually fine.** Bedrock's status codes are not
 verdicts: `0 blocks filled` is negative and means the fill ran and matched nothing. To find out
-whether something is actually in the world, read it.
+whether something is actually in the world, read it. When *every* command came back negative
+(`negativeCount` equals `commandCount`, and `advice` says so), do read it: the chunks were
+probably not loaded and nothing was placed.
 
 **`overwritten` entries are not an error either.** The call succeeded; those entries are simply
 not in the world because a later shape covered them.
+
+## Taller worlds
+
+An ordinary world runs from y=-64 to y=319. A behaviour pack can move the overworld's limits
+anywhere between -512 and 512, and the tools follow: the add-on asks the game how high the world
+goes, `world.bridge_status` reports it under `heights`, and a build that would leave the world is
+refused with the real limits. Without the add-on the limits cannot be checked, so such a build is
+sent and the result says it was not checked. No such pack is included here, because it
+changes more than the height: the pack has to set `minecraft:generation` to `void` as well, or its
+height is ignored without a word, and from then on land nobody has visited generates as empty space.
+Blocks outside the new limits are no longer visible. Try it on a copy of the world.
 
 ## Contributing
 

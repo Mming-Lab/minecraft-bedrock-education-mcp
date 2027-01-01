@@ -13,7 +13,8 @@
  */
 
 import { z } from 'zod';
-import type { Position } from '../geometry/index.js';
+import type { PlacementReport } from '../execute/placer.js';
+import { WORLD_BOUNDS, type Position } from '../geometry/index.js';
 
 // --- coordinates ---------------------------------------------------------------------------
 // Minecraft's Y range is far narrower than X and Z, and stating it in the schema means the
@@ -21,8 +22,25 @@ import type { Position } from '../geometry/index.js';
 
 export const BlockCoordinate = z.object({
   x: z.number().int().min(-30_000_000).max(30_000_000).describe('East-west. Increases to the east.'),
-  y: z.number().int().min(-64).max(320).describe('Height. -64 is bedrock, 320 is the build limit.'),
+  y: z
+    .number()
+    .int()
+    .min(WORLD_BOUNDS.Y_MIN)
+    .max(WORLD_BOUNDS.Y_MAX)
+    .describe('Height. An ordinary world runs from -64 to 319; only a world a pack has made taller goes past that.'),
   z: z.number().int().min(-30_000_000).max(30_000_000).describe('North-south. Increases to the south.'),
+});
+
+/**
+ * How far to move something, which is not a place.
+ *
+ * Borrowing BlockCoordinate for this gave an offset the limits of a height, so a shape could be
+ * moved up 320 and down only 64.
+ */
+export const BlockOffset = z.object({
+  x: z.number().int().min(-60_000_000).max(60_000_000).describe('Blocks east. Negative is west.'),
+  y: z.number().int().min(-1023).max(1023).describe('Blocks up. Negative is down.'),
+  z: z.number().int().min(-60_000_000).max(60_000_000).describe('Blocks south. Negative is north.'),
 });
 
 export const AxisSchema = z
@@ -125,6 +143,87 @@ export interface PlannedBuild extends BuildResultValue {
   readonly positions: readonly Position[];
 }
 
+/** How many commands of a kind are quoted. The counts beside them are always exact. */
+export const MAX_REPORTED_COMMANDS = 5;
+
+/** What `placed` means, wherever it appears. It used to be read as "the blocks are there". */
+export const PLACED =
+  'True when the commands were sent, which is not the same as the blocks being there. False when dryRun was set.';
+
+/**
+ * What every tool that places blocks says about the sending.
+ *
+ * One definition because there were four, and because the lists need the same bound everywhere:
+ * a hollow sphere of radius 32 sent into an unloaded chunk answered with 3246 copies of one
+ * refusal, 464,498 characters, in a field described as usually harmless.
+ *
+ * Still reported rather than judged. The codes are counted and not explained, since what they
+ * mean is not documented and the message is in the client's language.
+ */
+export const SendReport = {
+  commandCount: z.number().int().describe('How many /fill commands it packed down to.'),
+  unsentCount: z
+    .number()
+    .int()
+    .describe('Commands that never reached the game. Above 0 is a real failure.'),
+  unsent: z
+    .array(z.object({ commandLine: z.string(), reason: z.string() }))
+    .describe(`The first ${MAX_REPORTED_COMMANDS} of them.`),
+  negativeCount: z
+    .number()
+    .int()
+    .describe(
+      'Commands the game answered with a negative status. A few are ordinary — "0 blocks filled" ' +
+        'means nothing matched. All of them being negative means nothing is known to have been placed.'
+    ),
+  negativeCodes: z
+    .array(z.object({ statusCode: z.number().int(), count: z.number().int() }))
+    .describe('How many of each code, commonest first.'),
+  negative: z
+    .array(z.object({ commandLine: z.string(), statusCode: z.number().int(), statusMessage: z.string() }))
+    .describe(`At most ${MAX_REPORTED_COMMANDS} examples, one of each code before any repeats.`),
+  advice: z
+    .string()
+    .nullable()
+    .describe('What to do before telling anyone it is built. Null when nothing stands out.'),
+};
+
+/** Brings a placement report down to what a caller can read. */
+export function reportSending(report: Omit<PlacementReport, 'blockCount'>) {
+  const byCode = new Map<number, PlacementReport['negative'][number][]>();
+  for (const entry of report.negative) {
+    const same = byCode.get(entry.statusCode);
+    if (same) same.push(entry);
+    else byCode.set(entry.statusCode, [entry]);
+  }
+  const kinds = [...byCode.values()].sort((a, b) => b.length - a.length);
+  const examples = [...kinds.map((kind) => kind[0]!), ...kinds.flatMap((kind) => kind.slice(1, MAX_REPORTED_COMMANDS))];
+
+  const advice: string[] = report.note === null ? [] : [report.note];
+  if (report.unsent.length > 0) {
+    advice.push(`${report.unsent.length} of ${report.commandCount} commands never reached the game, so the build is incomplete.`);
+  }
+  if (report.commandCount > 0 && report.negative.length === report.commandCount) {
+    advice.push(
+      'The game answered every command negatively. Do not report this as built: read the place back with world.read_region first. ' +
+        'The usual causes are chunks that are not loaded (world.load_area), or the same blocks already being there.'
+    );
+  }
+
+  return {
+    commandCount: report.commandCount,
+    unsentCount: report.unsent.length,
+    unsent: report.unsent.slice(0, MAX_REPORTED_COMMANDS),
+    negativeCount: report.negative.length,
+    negativeCodes: kinds.map((kind) => ({ statusCode: kind[0]!.statusCode, count: kind.length })),
+    negative: examples.slice(0, MAX_REPORTED_COMMANDS),
+    advice: advice.length > 0 ? advice.join(' ') : null,
+  };
+}
+
+/** The same report for a dry run, which sent nothing. */
+export const NOTHING_SENT = reportSending({ commandCount: 0, unsent: [], negative: [], note: null });
+
 /**
  * What a build tool returns once it has been built.
  *
@@ -134,20 +233,7 @@ export interface PlannedBuild extends BuildResultValue {
  * game said and leaves the judging to whoever reads the blocks afterwards.
  */
 export const BuildOutcome = BuildResult.extend({
-  commandCount: z
-    .number()
-    .int()
-    .describe('How many /fill commands the shape packed down to.'),
-  unsent: z
-    .array(z.object({ commandLine: z.string(), reason: z.string() }))
-    .describe('Commands that never reached the game. These are real failures.'),
-  negative: z
-    .array(z.object({ commandLine: z.string(), statusMessage: z.string() }))
-    .describe(
-      'Commands the game answered with a negative status. Usually harmless — "0 blocks filled" ' +
-        'means nothing matched, and "cannot be placed" means the block was already there. ' +
-        'To find out whether the shape is actually in the world, read it with world.read_region.'
-    ),
+  ...SendReport,
   planId: z
     .string()
     .describe(
@@ -156,7 +242,7 @@ export const BuildOutcome = BuildResult.extend({
     ),
   placed: z
     .boolean()
-    .describe('False when dryRun was set, meaning nothing was sent to the game.'),
+    .describe(PLACED),
 });
 
 /**
@@ -174,6 +260,26 @@ export const DryRunFlag = z
   );
 
 /**
+ * The box a set of positions fits in. There must be at least one.
+ *
+ * A loop, and the only one: `Math.min(...xs)` passes every position as an argument, and a
+ * plan may hold two million of them where the stack takes about 120,000.
+ */
+export function boundsOf(positions: readonly Position[]): { min: Position; max: Position } {
+  const first = positions[0]!;
+  let minX = first.x, minY = first.y, minZ = first.z;
+  let maxX = first.x, maxY = first.y, maxZ = first.z;
+
+  for (const p of positions) {
+    if (p.x < minX) minX = p.x; else if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y; else if (p.y > maxY) maxY = p.y;
+    if (p.z < minZ) minZ = p.z; else if (p.z > maxZ) maxZ = p.z;
+  }
+
+  return { min: { x: minX, y: minY, z: minZ }, max: { x: maxX, y: maxY, z: maxZ } };
+}
+
+/**
  * Turns a computed position list into the summary above.
  *
  * Throws rather than returning an empty summary when the shape has no blocks: a build that
@@ -188,19 +294,9 @@ export function summariseBuild(
     throw new Error('the shape produced no blocks; check the radius and height arguments');
   }
 
-  const first = positions[0]!;
-  let minX = first.x, minY = first.y, minZ = first.z;
-  let maxX = first.x, maxY = first.y, maxZ = first.z;
-
-  for (const p of positions) {
-    if (p.x < minX) minX = p.x; else if (p.x > maxX) maxX = p.x;
-    if (p.y < minY) minY = p.y; else if (p.y > maxY) maxY = p.y;
-    if (p.z < minZ) minZ = p.z; else if (p.z > maxZ) maxZ = p.z;
-  }
-
   return {
     blockCount: positions.length,
-    bounds: { min: { x: minX, y: minY, z: minZ }, max: { x: maxX, y: maxY, z: maxZ } },
+    bounds: boundsOf(positions),
     block,
     ...(hollow === undefined ? {} : { hollow }),
     positions,

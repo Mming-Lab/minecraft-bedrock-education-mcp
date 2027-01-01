@@ -18,12 +18,19 @@ export interface Position {
   readonly z: number;
 }
 
-/** Minecraft's addressable space. Y is far narrower than X and Z. */
+/**
+ * As far as any world can reach, not as far as this one does.
+ *
+ * A behaviour pack can set the overworld's height anywhere between -512 and 512
+ * (`minecraft:dimension_bounds`), so a fixed -64 to 319 refused to build in part of such a
+ * world. How high the connected one really goes is the game's to say, and is asked when it
+ * matters: see `execute/placer.ts`.
+ */
 export const WORLD_BOUNDS = {
   X_MIN: -30_000_000,
   X_MAX: 30_000_000,
-  Y_MIN: -64,
-  Y_MAX: 320,
+  Y_MIN: -512,
+  Y_MAX: 511,
   Z_MIN: -30_000_000,
   Z_MAX: 30_000_000,
 } as const;
@@ -55,6 +62,9 @@ export function toBlock(value: number): number {
 export function toBlockPosition(p: Position): Position {
   return { x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z) };
 }
+
+/** The lowest and highest block of a world no pack has changed. */
+export const ORDINARY_HEIGHTS = { min: -64, max: 319 } as const;
 
 export function isInWorld(p: Position): boolean {
   return (

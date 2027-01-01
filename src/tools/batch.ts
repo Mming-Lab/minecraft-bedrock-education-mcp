@@ -73,6 +73,11 @@ import { placeGroups, type BlockGroup } from '../execute/placer.js';
 import { storePlan } from '../plan/store.js';
 import { buildTools } from './build.js';
 import {
+  NOTHING_SENT,
+  PLACED,
+  SendReport,
+  boundsOf,
+  reportSending,
   BlockCoordinate,
   BlockStates,
   defineTool,
@@ -147,7 +152,7 @@ export const buildBatchTool = (runner: CommandRunner) =>
     },
     outputSchema: {
       planId: z.string().describe('Handle for the whole set, for plan.preview.'),
-      placed: z.boolean().describe('False when dryRun was set.'),
+      placed: z.boolean().describe(PLACED),
       shapeCount: z.number().int(),
       blockCount: z.number().int().describe('Distinct blocks after overlaps were resolved.'),
       overlaps: z
@@ -176,9 +181,7 @@ export const buildBatchTool = (runner: CommandRunner) =>
         .number()
         .int()
         .describe('How many entries lost blocks altogether, named above or not.'),
-      commandCount: z.number().int().describe('How many /fill commands the whole set packed down to.'),
-      unsent: z.array(z.object({ commandLine: z.string(), reason: z.string() })),
-      negative: z.array(z.object({ commandLine: z.string(), statusMessage: z.string() })),
+      ...SendReport,
     },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
     handler: async ({ shapes, dryRun }) => {
@@ -252,13 +255,7 @@ export const buildBatchTool = (runner: CommandRunner) =>
       const positions = [...owner.values()].map((v) => v.position);
       if (positions.length === 0) throw new Error('the batch covers no blocks at all');
 
-      const xs = positions.map((p) => p.x);
-      const ys = positions.map((p) => p.y);
-      const zs = positions.map((p) => p.z);
-      const bounds = {
-        min: { x: Math.min(...xs), y: Math.min(...ys), z: Math.min(...zs) },
-        max: { x: Math.max(...xs), y: Math.max(...ys), z: Math.max(...zs) },
-      };
+      const bounds = boundsOf(positions);
 
       const blocks = [...byBlock.values()]
         .map((g) => ({ block: g.block.id, count: g.positions.length }))
@@ -280,7 +277,7 @@ export const buildBatchTool = (runner: CommandRunner) =>
       };
 
       if (dryRun === true) {
-        return { ...common, placed: false, commandCount: 0, unsent: [], negative: [] };
+        return { ...common, placed: false, ...NOTHING_SENT };
       }
 
       const groups: BlockGroup[] = [...byBlock.values()].map((g) => ({
@@ -292,9 +289,7 @@ export const buildBatchTool = (runner: CommandRunner) =>
       return {
         ...common,
         placed: true,
-        commandCount: report.commandCount,
-        unsent: report.unsent,
-        negative: report.negative,
+        ...reportSending(report),
       };
     },
   });

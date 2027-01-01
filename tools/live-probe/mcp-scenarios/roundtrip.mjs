@@ -79,8 +79,8 @@ export async function run({ call, note, log, sleep }) {
     ms: Date.now() - startedBuild,
     blockCount: built.value.blockCount,
     commandCount: built.value.commandCount,
-    unsent: built.value.unsent.length,
-    negative: built.value.negative.length,
+    unsent: built.value.unsentCount,
+    negative: built.value.negativeCount,
   });
   await sleep(600);
 

@@ -144,7 +144,7 @@ const Seconds = z
  */
 const CameraCoordinate = z.object({
   x: z.number().min(-30_000_000).max(30_000_000).describe('East-west. Increases to the east.'),
-  y: z.number().min(-64).max(320).describe('Height. -64 is bedrock, 320 is the build limit.'),
+  y: z.number().min(-512).max(512).describe('Height. An ordinary world runs from -64 to 319.'),
   z: z.number().min(-30_000_000).max(30_000_000).describe('North-south. Increases to the south.'),
 });
 

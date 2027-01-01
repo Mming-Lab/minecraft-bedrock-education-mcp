@@ -49,7 +49,7 @@ export interface SharedBridgeOptions extends SocketBridgeOptions {
   readonly retryMs?: number;
   /** Overrides {@link relayPath}. Tests use it so they cannot meet a real server. */
   readonly relayPath?: string;
-  /** Told about every change of role, for the banner on stderr. Never stdout. */
+  /** Told about every change of role as well, for the banner on stderr. Never stdout. */
   readonly log?: (line: string) => void;
 }
 

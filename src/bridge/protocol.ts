@@ -134,6 +134,11 @@ function isPartHeader(payload: unknown): payload is PartHeader {
   return typeof payload === 'object' && payload !== null && typeof (payload as PartHeader).parts === 'number';
 }
 
+/** How many parts follow a header. None when it is the whole answer by itself. */
+export function promisedParts(header: unknown): number {
+  return isPartHeader(header) ? header.parts : 0;
+}
+
 export interface Assembled {
   readonly header: Record<string, unknown>;
   /** In part order, with no gaps - {@link assemble} refuses to return an incomplete set. */
@@ -178,6 +183,22 @@ export function assemble(lines: readonly BridgeLine[]): Assembled {
   const parts: unknown[] = [];
   for (let part = 0; part < expected; part++) parts.push(byPart.get(part));
   return { header: header.payload as unknown as Record<string, unknown>, parts };
+}
+
+/**
+ * The list an answer carries, however it was sent.
+ *
+ * Lists travel as parts, because one line of them goes past the chat limit at seven entities.
+ * Add-ons before 0.5.0 put the whole list in the header under `legacyKey`, and a game that has
+ * not been restarted since the update is still running one of those.
+ */
+export function listFrom(answer: Assembled, legacyKey: string): unknown[] {
+  const legacy = answer.header[legacyKey];
+  if (Array.isArray(legacy)) return legacy;
+  return answer.parts.flatMap((part) => {
+    const items = (part as { items?: unknown } | null)?.items;
+    return Array.isArray(items) ? items : [];
+  });
 }
 
 /**

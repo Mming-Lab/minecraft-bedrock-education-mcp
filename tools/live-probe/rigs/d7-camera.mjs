@@ -135,11 +135,12 @@ export async function run(session, { log }) {
       return;
     }
 
-    // The wire format changed at 0.4.0 (a timeline is cut by command now, not by moment), and
+    // 0.5.0 sends camera.status's failures in parts. Before that the wire format changed at
+    // 0.4.0 (a timeline is cut by command now, not by moment), and
     // a 0.3.0 add-on would take a camload, find no `entries` in it, and then refuse the take
     // with "missing part 0" - which reads like a lost message rather than a stale pack. Named
     // literally because `expectedVersion` cannot be read from the copied dist this rig imports.
-    const NEEDS = '0.4.0';
+    const NEEDS = '0.5.0';
     if (status.addonVersion !== NEEDS) {
       session.note(
         'reading',

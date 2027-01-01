@@ -139,3 +139,22 @@ jobs:
       # green. Running the whole script repeats some work and cannot miss a suite.
       - name: Every suite in npm test
         run: npm test
+
+  # Where nearly everyone runs it. Named pipes, npm being a .cmd, and paths with a drive letter
+  # are only ever exercised here.
+  windows:
+    name: server (windows, node 24)
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install
+        run: npm ci
+
+      - name: Every suite and the goldens
+        run: npm run verify

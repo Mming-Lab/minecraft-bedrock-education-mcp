@@ -1,0 +1,3 @@
+# The same bytes on every machine. Git on Windows otherwise checks files out with CRLF, and the
+# skills' frontmatter, the corpus comparison and the packed add-on all depend on the bytes.
+* text=auto eol=lf

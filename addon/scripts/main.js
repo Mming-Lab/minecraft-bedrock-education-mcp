@@ -71,12 +71,25 @@ function send(text) {
   }
 }
 
+/**
+ * JSON with no `@` in it.
+ *
+ * `tell` reads selectors in its message as well as in its target. `@s` goes out as the player's
+ * name, and an `@e[...]` that matches nobody takes the whole line with it - so a refused camera
+ * command, which always quotes one, could not be reported at all. An `@` only ever occurs
+ * inside a string here, where the escape means the same thing and the server's parser undoes it.
+ */
+function encode(payload) {
+  return JSON.stringify(payload).replace(/@/g, '\\u0040');
+}
+
 function reply(id, payload) {
-  return send(TAG + '|' + id + '|' + JSON.stringify(payload));
+  return send(TAG + '|' + id + '|' + encode(payload));
 }
 
 function fail(id, error) {
-  reply(id, { ok: false, error: shorten(String((error && error.message) || error), 300) });
+  const room = MAX_LINE_BYTES - byteLength(TAG + '|' + id + '|');
+  reply(id, fitted({ ok: false, error: String((error && error.message) || error) }, room));
 }
 
 /**
@@ -124,7 +137,7 @@ function replyList(id, header, items) {
   let used = room;
   for (const original of items) {
     const item = fitted(original, room);
-    const size = byteLength(JSON.stringify(item)) + 1;
+    const size = byteLength(encode(item)) + 1;
     if (used + size > room) {
       groups.push([]);
       used = 0;
@@ -140,7 +153,7 @@ function replyList(id, header, items) {
 /** An item that fits on a line by itself, its longest text cut down if that is what it takes. */
 function fitted(item, room) {
   let copy = item;
-  while (byteLength(JSON.stringify(copy)) + 1 > room) {
+  while (byteLength(encode(copy)) + 1 > room) {
     let longest = null;
     for (const key of Object.keys(copy)) {
       if (typeof copy[key] !== 'string') continue;
@@ -505,7 +518,11 @@ function runStep() {
   for (const command of step[1]) {
     try {
       if (!player) throw new Error('nobody is in the world');
-      player.runCommand(command);
+      // A target that matches nobody is not an exception, only a count of nothing done.
+      const result = player.runCommand(command);
+      if (result && result.successCount === 0) {
+        throw new Error('the game accepted it and did nothing, which usually means its target matched nobody');
+      }
     } catch (error) {
       // Kept, not swallowed. A shot whose command was refused leaves the camera where the
       // previous one put it, so the recording has a held frame where a move should be - which

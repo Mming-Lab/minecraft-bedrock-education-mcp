@@ -34,7 +34,7 @@ async function test(name, fn) {
 /** 481 arrived and 487 did not. Counted in bytes, the stricter reading of that measurement. */
 const CHAT_LIMIT = 481;
 
-const game = { entities: [], slots: [], timers: [], refuse: false, height: { min: -64, max: 320 } };
+const game = { entities: [], slots: [], timers: [], refuse: false, successCount: 1, height: { min: -64, max: 320 } };
 const listeners = new Set();
 const dropped = [];
 let receive;
@@ -43,9 +43,14 @@ const player = {
   runCommand(command) {
     if (!command.startsWith('tell @s ')) {
       if (game.refuse) throw new Error(`コマンドを実行できませんでした: ${command}`);
-      return;
+      // Measured in the game: a selector that matches nobody is not an exception.
+      return { successCount: game.successCount };
     }
-    const line = command.slice('tell @s '.length);
+    // `tell` reads selectors in its message as well. `@s` comes out as a name, and one that
+    // does not parse or matches nobody takes the whole line with it.
+    const message = command.slice('tell @s '.length);
+    if (/@[aeprs]\[/.test(message)) throw new Error('セレクターに合う対象がありません');
+    const line = message.replace(/@[aeprs]\b/g, 'Kai_U');
     if (Buffer.byteLength(line) > CHAT_LIMIT) {
       dropped.push(line);
       return;
@@ -152,6 +157,31 @@ await test('every refused camera command is named in camera.status', async () =>
   assert.equal(status.failures.length, 32);
   assert.equal(status.dropped, 8);
   assert.match(status.failures[0].command, /^camera @a set/);
+});
+
+await test('a command that reached nobody is a failure too, selector and all', async () => {
+  const command = 'camera @s target_entity @e[type=cow,name=nobody,c=1]';
+  game.successCount = 0;
+  game.timers.length = 0;
+  await bridge.request('camload', { take: 't2', of: 1, part: 0, entries: [[0, command]] });
+  await bridge.request('camshoot', { take: 't2', shots: 1, totalTicks: 1 });
+  while (game.timers.length > 0) game.timers.shift()();
+  game.successCount = 1;
+
+  const status = await tools.get('camera.status').handler({});
+  assert.deepEqual(status.failures.map((failure) => failure.command), [command]);
+});
+
+await test('a name tag that looks like a selector arrives as it was written', async () => {
+  game.entities = [sheep(0, '@s'), sheep(1, '@e[type=cow]'), sheep(2, '@'.repeat(300))];
+  const { entities } = await tools.get('world.entities').handler({ center });
+  assert.deepEqual(entities.slice(0, 2).map((entity) => entity.name), ['@s', '@e[type=cow]']);
+  assert.match(entities[2].name, /^@+…$/);
+});
+
+await test('an error that quotes a selector still arrives', async () => {
+  const answer = await bridge.request('camshoot', { take: '@e[type=cow]'.repeat(40) });
+  assert.match(JSON.stringify(answer), /for take @e\[type=cow\]@e/);
 });
 
 await test('bridge_status says how high this world really goes', async () => {

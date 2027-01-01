@@ -21,6 +21,7 @@ import {
   type Assembled,
   type BridgeLine,
 } from './protocol.js';
+import type { UndoHistory } from '../undo/history.js';
 
 /** What the client needs of the world: send a command, and hear what is said. */
 export interface BridgeTransport {
@@ -68,11 +69,16 @@ export interface CommandOutcome {
 export interface CommandRunner {
   run(commandLine: string): Promise<CommandOutcome>;
   /**
-   * The lowest and highest block the connected world has, or null if nobody can say.
+   * The lowest and highest block of a dimension, or null if nobody can say. With no dimension
+   * to go by, of the widest one.
    *
    * Optional because only the add-on knows, and building is meant to work without one.
    */
-  heightLimits?(): Promise<{ readonly min: number; readonly max: number } | null>;
+  heightLimits?(dimension: string | null): Promise<{ readonly min: number; readonly max: number } | null>;
+  /** The dimension commands land in, which is the player's. Null when it could not be read. */
+  dimension?(): Promise<string | null>;
+  /** Where builds are remembered, when they are. */
+  readonly undo?: UndoHistory;
 }
 
 export interface BridgeOptions {

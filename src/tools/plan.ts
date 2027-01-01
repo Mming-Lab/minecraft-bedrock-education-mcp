@@ -26,10 +26,12 @@ import { z } from 'zod';
 import { MAX_STORED_POSITIONS, getPlan, storePlan, type StoredPlan } from '../plan/store.js';
 import { union, difference, intersection, shell, slice, translate } from '../plan/ops.js';
 import type { Position } from '../geometry/core.js';
-import type { BlockSpec } from '../commands/index.js';
+import { mainBlock, repaint, shareOut, type PlanGroup } from '../plan/materials.js';
 import { placeGroups } from '../execute/placer.js';
 import { renderPlan } from '../render/png.js';
 import type { CommandRunner } from '../bridge/index.js';
+import { planVerify } from './verify.js';
+import type { WorldBridge } from './world.js';
 import {
   NOTHING_SENT,
   reportSending,
@@ -155,7 +157,7 @@ export const planPlace = (runner: CommandRunner) =>
       'Build a shape that has already been worked out. Pass the planId from any build.* result, or from one of the plan.* tools that combine shapes.',
       'This is how dryRun pays off: work a shape out without placing it, draw it with plan.preview, and place that same shape once it is right — rather than calling the build tool a second time, which computes it again.',
       'It is also the only way to place the result of plan.combine, plan.shell, plan.slice and plan.move, since those produce plans and never touch the world.',
-      'The block and its states come from the plan, so a staircase worked out with a facing comes down facing the same way. Naming a block here replaces the id and drops the plan’s states with it, because a facing that belonged to one block means nothing on another.',
+      'Every block and its states come from the plan, so a staircase worked out with a facing comes down facing the same way. Naming a block here replaces the id and drops the plan’s states with it, because a facing that belonged to one block means nothing on another.',
       'The plan is still there afterwards and can be placed again somewhere else.',
       'Do NOT use this to build a shape from scratch — the build.* tools compute the shape and place it in one call, and this needs a plan to already exist.',
       'A negative status is not a refusal: "0 blocks filled" is negative and describes a command that ran.',
@@ -179,25 +181,14 @@ export const planPlace = (runner: CommandRunner) =>
     handler: async ({ planId, block, states, dryRun }) => {
       const plan = requirePlan(planId);
 
-      // Same rule as build.rotate: naming a block replaces the id, and the plan's states go
-      // with it unless new ones are given. Keeping them would put a staircase's facing onto
-      // whatever the caller renamed it to, which is a different block with different states.
-      const chosen: BlockSpec =
-        block === undefined
-          ? states === undefined
-            ? plan.block
-            : { id: plan.block.id, states }
-          : states === undefined
-            ? { id: block }
-            : { id: block, states };
-
-      const { positions: _positions, ...summary } = summariseBuild(plan.positions, chosen.id);
+      const groups = repaint(plan.groups, block, states);
+      const { positions: _positions, ...summary } = summariseBuild(plan.positions, mainBlock(groups).id);
 
       if (dryRun === true) {
         return { ...summary, planId, ...NOTHING_SENT, placed: false };
       }
 
-      const report = await placeGroups(runner, [{ block: chosen, positions: plan.positions }]);
+      const report = await placeGroups(runner, groups, 'plan.place');
       return {
         ...summary,
         // The same id, not a new one. Nothing about the shape changed by placing it, and
@@ -227,14 +218,14 @@ const PlanResultShape = {
   bounds: z
     .object({ min: BlockCoordinate, max: BlockCoordinate })
     .describe('Bounding box of the resulting shape.'),
-  block: z.string().describe('The block the result carries, inherited from the plan it came from.'),
+  block: z.string().describe('The block the result carries, inherited from the plan it came from. The commonest when there are several.'),
   shape: z.string().describe('How the result was made, for when a picture comes back and needs a caption.'),
 };
 
 /** Stores a computed result and describes it the way all four describe theirs. */
-function keepResult(positions: readonly Position[], shape: string, block: BlockSpec) {
-  const { positions: _positions, ...summary } = summariseBuild(positions, block.id);
-  return { ...summary, shape, planId: storePlan(positions, shape, block) };
+function keepResult(positions: readonly Position[], shape: string, materials: readonly PlanGroup[]) {
+  const { positions: _positions, ...summary } = summariseBuild(positions, mainBlock(materials).id);
+  return { ...summary, shape, planId: storePlan(positions, shape, materials) };
 }
 
 export const planCombine = defineTool({
@@ -245,7 +236,7 @@ export const planCombine = defineTool({
     'This is how a shape gets a hole in it. A dome with a doorway is a dome minus a box; a pipe is a cylinder minus a thinner cylinder; a ring with a measured gap is a torus minus a wedge. Without it the only way to describe such a shape is a character at a time through build.layers, which comes out lumpy on anything curved.',
     '"union" keeps every block in any of the shapes. "minus" keeps the blocks of the first that are in none of the others. "intersect" keeps only the blocks in all of them.',
     'It places nothing. The result is a plan — look at it with plan.preview, build it with plan.place.',
-    'The block comes from the first plan given, and the result says so when the plans disagreed.',
+    'Blocks come from the first plan given: where it had a block that one is kept, and everywhere else its commonest. The result says so when the others were made of something else.',
     'Do NOT use this to clear blocks that are already in the world. It works on shapes the server computed, has never looked at the world, and cutting a hole in a plan does not remove anything already standing there.',
     'An operation that leaves nothing — subtracting a shape from itself, or intersecting shapes that do not touch — is an error rather than an empty result, because a plan with no blocks cannot be told apart from one that was never worked out.',
   ].join(' '),
@@ -268,7 +259,7 @@ export const planCombine = defineTool({
     blocksDiffered: z
       .boolean()
       .describe(
-        'True when the plans were not all made of the same block. The first plan’s block was used; name another with plan.place if that is wrong.'
+        'True when a later plan was made of something other than the first plan’s commonest block. The first plan’s blocks were used; name another with plan.place if that is wrong.'
       ),
   },
   annotations: { readOnlyHint: true, idempotentHint: true },
@@ -285,8 +276,8 @@ export const planCombine = defineTool({
           : difference(groups[0]!, groups.slice(1));
 
     return {
-      ...keepResult(positions, `plan.combine ${op}`, block),
-      blocksDiffered: plans.some((plan) => plan.block.id !== block.id),
+      ...keepResult(positions, `plan.combine ${op}`, shareOut(plans[0]!.groups, positions)),
+      blocksDiffered: plans.slice(1).some((plan) => plan.groups.some((group) => group.block.id !== block.id)),
     };
   },
 });
@@ -313,7 +304,8 @@ export const planShell = defineTool({
   annotations: { readOnlyHint: true, idempotentHint: true },
   handler: ({ planId, side }) => {
     const plan = requirePlan(planId);
-    return keepResult(shell(plan.positions, side), `plan.shell ${side}`, plan.block);
+    const kept = shell(plan.positions, side);
+    return keepResult(kept, `plan.shell ${side}`, shareOut(plan.groups, kept));
   },
 });
 
@@ -355,11 +347,8 @@ export const planSlice = defineTool({
   annotations: { readOnlyHint: true, idempotentHint: true },
   handler: ({ planId, axis, from, to }) => {
     const plan = requirePlan(planId);
-    return keepResult(
-      slice(plan.positions, axis, from, to),
-      `plan.slice ${axis} ${from}-${to}`,
-      plan.block
-    );
+    const kept = slice(plan.positions, axis, from, to);
+    return keepResult(kept, `plan.slice ${axis} ${from}-${to}`, shareOut(plan.groups, kept));
   },
 });
 
@@ -390,16 +379,22 @@ export const planMove = defineTool({
     const plan = requirePlan(planId);
     const moved = translate(plan.positions, by);
     return {
-      ...keepResult(moved.positions, 'plan.move', plan.block),
+      ...keepResult(
+        moved.positions,
+        'plan.move',
+        shareOut(plan.groups, moved.positions, ({ x, y, z }) => ({ x: x - by.x, y: y - by.y, z: z - by.z }))
+      ),
       outOfWorld: moved.outOfWorld,
     };
   },
 });
 
-export function planTools(runner: CommandRunner): AnyToolDefinition[] {
+export function planTools(runner: CommandRunner, bridge: WorldBridge): AnyToolDefinition[] {
   return [
     planPreview,
     planPlace(runner),
+    // Beside placing, because it is the question placing leaves open.
+    planVerify(bridge),
     planCombine,
     planShell,
     planSlice,

@@ -34,12 +34,15 @@ async function test(name, fn) {
 /** 481 arrived and 487 did not. Counted in bytes, the stricter reading of that measurement. */
 const CHAT_LIMIT = 481;
 
-const game = { entities: [], slots: [], timers: [], refuse: false, successCount: 1, height: { min: -64, max: 320 } };
+const game = { entities: [], slots: [], timers: [], refuse: false, successCount: 1, players: [], asker: undefined, height: { min: -64, max: 320 } };
 const listeners = new Set();
 const dropped = [];
 let receive;
 
 const player = {
+  id: '1',
+  typeId: 'minecraft:player',
+  dimension: { id: 'minecraft:overworld' },
   runCommand(command) {
     if (!command.startsWith('tell @s ')) {
       if (game.refuse) throw new Error(`コマンドを実行できませんでした: ${command}`);
@@ -59,16 +62,19 @@ const player = {
   },
 };
 
+game.players = [player];
+
 const source = readFileSync(new URL('../addon/scripts/main.js', import.meta.url), 'utf8');
 const body = source.replace(/^import \{ world, system \} from '@minecraft\/server';$/m, '');
 assert.notEqual(body, source, 'the import line changed; this harness has to change with it');
 
 new Function('world', 'system', body)(
   {
-    getPlayers: () => [player],
+    getPlayers: () => game.players,
     getDimension: (id) => ({
       get heightRange() {
         if (game.height === null) throw new Error('not in this version');
+        game.looked = id;
         return id === 'overworld' ? game.height : { min: 0, max: 128 };
       },
       getEntities: () => game.entities,
@@ -90,7 +96,7 @@ const bridge = new BridgeClient(
   {
     async send(commandLine) {
       const [, id, ...rest] = commandLine.split(' ');
-      receive({ id, message: rest.join(' ') });
+      receive({ id, message: rest.join(' '), sourceEntity: game.asker });
     },
     onChat(listener) {
       listeners.add(listener);
@@ -202,6 +208,32 @@ await test('reading above the world says so, rather than calling it an unloaded 
   await assert.rejects(tools.get('world.get_block').handler({ position: high }), outside);
   await assert.rejects(tools.get('world.container').handler({ position: high }), outside);
   await assert.rejects(tools.get('world.read_region').handler({ corner1: center, corner2: high }), outside);
+});
+
+await test('left to itself, a read looks where the one who asked is standing', async () => {
+  const said = [];
+  const teacher = {
+    ...player,
+    id: '2',
+    dimension: { id: 'minecraft:nether' },
+    runCommand: (command) => (said.push(command), player.runCommand(command)),
+  };
+  // Second in the list: the first player in the world is somebody else, in the overworld.
+  game.players = [player, teacher];
+  game.asker = teacher;
+  game.entities = [];
+  game.slots = [];
+  const low = { x: 0, y: 70, z: 0 };
+  const read = (name, args) => tools.get(name).handler(args);
+  assert.equal((await read('world.get_block', { position: low })).dimension, 'nether');
+  assert.equal((await read('world.container', { position: low })).dimension, 'nether');
+  assert.equal((await read('world.entities', { center: low })).dimension, 'nether');
+  assert.equal((await read('world.read_region', { corner1: low, corner2: low })).dimension, 'nether');
+  assert.equal((await read('assess.composition', { corner1: low, corner2: low })).dimension, 'nether');
+  assert.equal((await read('world.get_block', { position: low, dimension: 'the_end' })).dimension, 'the_end');
+  assert.ok(said.length >= 6, 'the answers went to somebody else');
+  game.players = [player];
+  game.asker = undefined;
 });
 
 await test('none of it was lost to the line limit', () => {

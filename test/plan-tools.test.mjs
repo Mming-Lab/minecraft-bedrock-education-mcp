@@ -57,6 +57,8 @@ function fakeRunner() {
   return {
     sent,
     async run(commandLine) {
+      // Asked before every build, and not part of it.
+      if (commandLine === 'querytarget @s') return { commandLine, statusCode: 0, statusMessage: '', data: {} };
       sent.push(commandLine);
       return { commandLine, statusCode: 0, statusMessage: '', data: {} };
     },

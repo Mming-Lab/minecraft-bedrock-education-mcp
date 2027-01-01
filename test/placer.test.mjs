@@ -48,6 +48,8 @@ function fakeRunner({ answer } = {}) {
       return peak;
     },
     async run(commandLine) {
+      // Asked before every build, and not part of it.
+      if (commandLine === 'querytarget @s') return { commandLine, statusCode: 0, statusMessage: '', data: {} };
       inFlight++;
       peak = Math.max(peak, inFlight);
       // A turn of the event loop, so concurrency is real rather than an artefact of every

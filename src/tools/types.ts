@@ -125,7 +125,7 @@ export const BuildResult = z.object({
   bounds: z
     .object({ min: BlockCoordinate, max: BlockCoordinate })
     .describe('Bounding box of the shape.'),
-  block: z.string().describe('The block that will fill it.'),
+  block: z.string().describe('The block that will fill it. The commonest when there are several.'),
   hollow: z.boolean().optional(),
 });
 
@@ -149,6 +149,17 @@ export const MAX_REPORTED_COMMANDS = 5;
 /** What `placed` means, wherever it appears. It used to be read as "the blocks are there". */
 export const PLACED =
   'True when the commands were sent, which is not the same as the blocks being there. False when dryRun was set.';
+
+/** Where a build went and whether it can be taken back. Said by everything that places blocks. */
+export const PlacementContext = {
+  dimension: z
+    .string()
+    .nullable()
+    .describe('Which dimension it went into: the one the player is in. Null when nothing was placed or it could not be read.'),
+  undo: z
+    .object({ available: z.boolean(), reason: z.string().nullable() })
+    .describe('Whether build.undo can put back all of what was there before, and if not, why.'),
+};
 
 /**
  * What every tool that places blocks says about the sending.
@@ -186,6 +197,7 @@ export const SendReport = {
     .string()
     .nullable()
     .describe('What to do before telling anyone it is built. Null when nothing stands out.'),
+  ...PlacementContext,
 };
 
 /** Brings a placement report down to what a caller can read. */
@@ -218,11 +230,20 @@ export function reportSending(report: Omit<PlacementReport, 'blockCount'>) {
     negativeCodes: kinds.map((kind) => ({ statusCode: kind[0]!.statusCode, count: kind.length })),
     negative: examples.slice(0, MAX_REPORTED_COMMANDS),
     advice: advice.length > 0 ? advice.join(' ') : null,
+    dimension: report.dimension,
+    undo: report.undo,
   };
 }
 
 /** The same report for a dry run, which sent nothing. */
-export const NOTHING_SENT = reportSending({ commandCount: 0, unsent: [], negative: [], note: null });
+export const NOTHING_SENT = reportSending({
+  commandCount: 0,
+  unsent: [],
+  negative: [],
+  note: null,
+  dimension: null,
+  undo: { available: false, reason: 'nothing was placed.' },
+});
 
 /**
  * What a build tool returns once it has been built.

@@ -28,6 +28,7 @@
 
 import type { BlockSpec } from '../commands/index.js';
 import type { Position } from '../geometry/index.js';
+import { mainBlock, type PlanGroup } from './materials.js';
 
 /**
  * How many plans are kept at once.
@@ -68,8 +69,12 @@ export interface StoredPlan {
    * a staircase built with a facing, kept as a plan, and placed again through build.rotate
    * would have come back down facing the default. The states were computed, sent to the game
    * once, and then thrown away at the point where they would be needed again.
+   *
+   * Where there are several, the one most of it is made of. `groups` has them all.
    */
   readonly block: BlockSpec;
+  /** Every block and where it goes. Together they cover `positions` exactly once. */
+  readonly groups: readonly PlanGroup[];
 }
 
 interface Entry extends StoredPlan {
@@ -96,11 +101,17 @@ function evictOldest(): void {
   heldPositions -= oldest.positions.length;
 }
 
-export function storePlan(positions: readonly Position[], shape: string, block: BlockSpec): string {
+export function storePlan(
+  positions: readonly Position[],
+  shape: string,
+  material: BlockSpec | readonly PlanGroup[]
+): string {
+  const groups = 'id' in material ? [{ block: material, positions }] : material;
+  const block = mainBlock(groups);
   const planId = mintId();
   nextSequence++;
 
-  plans.set(planId, { planId, positions, shape, block, sequence: nextSequence });
+  plans.set(planId, { planId, positions, shape, block, groups, sequence: nextSequence });
   heldPositions += positions.length;
 
   while (plans.size > MAX_PLANS || (heldPositions > MAX_STORED_POSITIONS && plans.size > 1)) {

@@ -36,7 +36,8 @@
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { BridgeProtocolError, listFrom, type Assembled } from '../bridge/index.js';
-import { toLayers, type LayeredRegion } from '../world/layers.js';
+import type { Position } from '../geometry/index.js';
+import { toLayers, type LayeredRegion, type RegionSize } from '../world/layers.js';
 import { BlockCoordinate, defineTool, type AnyToolDefinition } from './types.js';
 
 /** What these tools need of the bridge. Narrow, so tests can supply it without a socket. */
@@ -44,10 +45,21 @@ export interface WorldBridge {
   request(action: string, args?: Record<string, unknown>): Promise<Assembled>;
 }
 
-const Dimension = z
+/** Which dimension to look in, as every reading tool takes it. */
+export const Dimension = z
   .enum(['overworld', 'nether', 'the_end'])
-  .describe('Which dimension to read. Defaults to the overworld.')
+  .describe('Which dimension to read. Leave it out for the one the player is in.')
   .optional();
+
+/** Which one was looked in, as every reading tool reports it. */
+export const ReadDimension = z.string().describe('Which dimension this is about.');
+
+/**
+ * Where a read looked. Add-ons before 0.6.0 do not say, and look in the overworld unless told.
+ */
+function dimensionOf(header: AddonReply, asked: string | undefined): string {
+  return typeof header.dimension === 'string' ? header.dimension : (asked ?? 'overworld');
+}
 
 /**
  * The add-on's own words for "I looked and could not see", as opposed to an actual fault.
@@ -92,14 +104,18 @@ function heightsFrom(header: AddonReply): Record<string, { min: number; max: num
 }
 
 /**
- * How high the connected world goes, for deciding whether a build fits at all.
+ * How high a dimension goes, for deciding whether a build fits at all.
  *
- * The widest dimension rather than the one being built in, which is the player's and is not
- * known here. A build too tall for the nether still goes out and is answered by the game;
- * guessing the dimension wrongly would refuse a build that was fine.
+ * Without knowing which, the widest of them: guessing one wrongly would refuse a build that
+ * was fine, while a build too tall is still answered by the game.
  */
-export async function readHeightLimits(bridge: WorldBridge): Promise<{ min: number; max: number } | null> {
-  const ranges = Object.values(heightsFrom(headerOf(await bridge.request('ping'))));
+export async function readHeightLimits(
+  bridge: WorldBridge,
+  dimension: string | null
+): Promise<{ min: number; max: number } | null> {
+  const heights = heightsFrom(headerOf(await bridge.request('ping')));
+  if (dimension !== null) return heights[dimension] ?? null;
+  const ranges = Object.values(heights);
   if (ranges.length === 0) return null;
   return { min: Math.min(...ranges.map((r) => r.min)), max: Math.max(...ranges.map((r) => r.max)) };
 }
@@ -224,6 +240,7 @@ export const worldGetBlock = (bridge: WorldBridge) =>
         .nullable()
         .describe('Block states such as { facing_direction: 2 }. Null when not read, empty when the block has none.'),
       position: z.object(BlockCoordinate.shape),
+      dimension: ReadDimension,
     },
     annotations: { readOnlyHint: true, idempotentHint: true },
     handler: async ({ position, dimension }) => {
@@ -236,13 +253,14 @@ export const worldGetBlock = (bridge: WorldBridge) =>
       const header = headerOf(reply, [NOT_LOADED]);
 
       if (header.ok === false) {
-        return { status: 'not_loaded' as const, block: null, states: null, position };
+        return { status: 'not_loaded' as const, block: null, states: null, position, dimension: dimensionOf(header, dimension) };
       }
       return {
         status: 'read' as const,
         block: String(header.name),
         states: (header.states ?? {}) as Record<string, string | number | boolean>,
         position,
+        dimension: dimensionOf(header, dimension),
       };
     },
   });
@@ -303,9 +321,10 @@ export const worldReadRegion = (bridge: WorldBridge) =>
         .number()
         .int()
         .describe('How many blocks were in unloaded chunks. Above zero, the read is partial.'),
+      dimension: ReadDimension,
     },
     annotations: { readOnlyHint: true, idempotentHint: true },
-    handler: async ({ corner1, corner2, dimension }): Promise<LayeredRegion> =>
+    handler: async ({ corner1, corner2, dimension }) =>
       readRegion(bridge, corner1, corner2, dimension),
   });
 
@@ -322,7 +341,18 @@ export async function readRegion(
   corner1: { x: number; y: number; z: number },
   corner2: { x: number; y: number; z: number },
   dimension?: string
-): Promise<LayeredRegion> {
+): Promise<LayeredRegion & { dimension: string }> {
+  const region = await readBlocks(bridge, corner1, corner2, dimension);
+  return { ...toLayers(region.min, region.size, region.blocks), dimension: region.dimension };
+}
+
+/** The same read before it is drawn as layers, in the order `indexOf` counts. Null is unread. */
+export async function readBlocks(
+  bridge: WorldBridge,
+  corner1: { x: number; y: number; z: number },
+  corner2: { x: number; y: number; z: number },
+  dimension?: string
+): Promise<{ min: Position; size: RegionSize; blocks: (string | null)[]; dimension: string }> {
   {
       const min = {
         x: Math.min(corner1.x, corner2.x),
@@ -376,7 +406,7 @@ export async function readRegion(
             );
           }
 
-          return toLayers(min, size, blocks);
+          return { min, size, blocks, dimension: dimensionOf(header, dimension) };
         } catch (error) {
           if (!(error instanceof BridgeProtocolError)) throw error;
           // Losing lines is the one failure worth retrying, because the cause is known and
@@ -425,6 +455,7 @@ export const worldEntities = (bridge: WorldBridge) =>
           name: z.string().optional().describe('Name tag, when it has one.'),
         })
       ),
+      dimension: ReadDimension,
     },
     annotations: { readOnlyHint: true },
     handler: async ({ center, radius, limit, dimension }) => {
@@ -441,6 +472,7 @@ export const worldEntities = (bridge: WorldBridge) =>
         total: Number(header.total ?? 0),
         returned: Number(header.returned ?? 0),
         entities: listFrom(reply, 'entities'),
+        dimension: dimensionOf(header, dimension),
       };
     },
   });
@@ -472,6 +504,7 @@ export const worldContainer = (bridge: WorldBridge) =>
           })
         )
         .describe('Only the occupied slots; empty ones are left out.'),
+      dimension: ReadDimension,
     },
     annotations: { readOnlyHint: true, idempotentHint: true },
     handler: async ({ position, dimension }) => {
@@ -489,6 +522,7 @@ export const worldContainer = (bridge: WorldBridge) =>
           block: header.name === undefined ? null : String(header.name),
           size: null,
           items: [],
+          dimension: dimensionOf(header, dimension),
         };
       }
       return {
@@ -496,6 +530,7 @@ export const worldContainer = (bridge: WorldBridge) =>
         block: String(header.name),
         size: Number(header.size ?? 0),
         items: listFrom(reply, 'items'),
+        dimension: dimensionOf(header, dimension),
       };
     },
   });

@@ -69,7 +69,7 @@ import { z } from 'zod';
 import type { CommandRunner } from '../bridge/index.js';
 import type { BlockSpec } from '../commands/index.js';
 import type { Position } from '../geometry/index.js';
-import { placeGroups, type BlockGroup } from '../execute/placer.js';
+import { placeGroups } from '../execute/placer.js';
 import { storePlan } from '../plan/store.js';
 import { buildTools } from './build.js';
 import {
@@ -261,9 +261,9 @@ export const buildBatchTool = (runner: CommandRunner) =>
         .map((g) => ({ block: g.block.id, count: g.positions.length }))
         .sort((a, b) => b.count - a.count);
 
-      // The plan keeps the commonest block, which is what a caption needs; the groups carry
-      // the rest. A batch is not one material and the plan cannot pretend otherwise.
-      const planId = storePlan(positions, 'build.batch', [...byBlock.values()][0]!.block);
+      // Every block, not one: a batch is not one material, and the plan has to build it again.
+      const groups = [...byBlock.values()];
+      const planId = storePlan(positions, 'build.batch', groups);
 
       const common = {
         planId,
@@ -280,11 +280,7 @@ export const buildBatchTool = (runner: CommandRunner) =>
         return { ...common, placed: false, ...NOTHING_SENT };
       }
 
-      const groups: BlockGroup[] = [...byBlock.values()].map((g) => ({
-        block: g.block,
-        positions: g.positions,
-      }));
-      const report = await placeGroups(runner, groups);
+      const report = await placeGroups(runner, groups, 'build.batch');
 
       return {
         ...common,

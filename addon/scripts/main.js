@@ -39,7 +39,29 @@ const TAG = 'MCPB';
  * A design decision was recorded as done on that basis and was not in effect in the game for a
  * day. `world.bridge_status` is the check.
  */
-const VERSION = '0.5.0';
+const VERSION = '0.6.0';
+
+/** Whoever ran the command being answered. Every handler finishes before the next begins. */
+let asker = null;
+
+/**
+ * The player to answer, and to stand in for.
+ *
+ * Not simply the first player in the world: in a class that is whoever joined first, who would
+ * get somebody else's answers in their chat and decide which dimension was read. Only when the
+ * game does not say who asked, or they have left, is anybody better than nobody.
+ */
+function whoAsked() {
+  const players = world.getPlayers();
+  return players.find((player) => asker !== null && player.id === asker.id) || players[0];
+}
+
+/** The dimension a read means: the one it names, or else the one the asker is in. */
+function dimensionFor(args) {
+  const player = args.dimension ? null : whoAsked();
+  const name = args.dimension || (player ? player.dimension.id.replace('minecraft:', '') : 'overworld');
+  return { name, dimension: world.getDimension(name) };
+}
 
 /**
  * The output path.
@@ -61,7 +83,7 @@ const VERSION = '0.5.0';
  * fires nothing, because PlayerMessage is a *player* event. That cost three sessions.
  */
 function send(text) {
-  const player = world.getPlayers()[0];
+  const player = whoAsked();
   if (!player) return false;
   try {
     player.runCommand('tell @s ' + text);
@@ -217,11 +239,11 @@ const handlers = {
    * flattening them would have the model believe it had seen an empty space.
    */
   getblock(id, args) {
-    const dimension = world.getDimension(args.dimension || 'overworld');
-    requireHeights(dimension, args.dimension || 'overworld', args.y, args.y);
+    const { name: where, dimension } = dimensionFor(args);
+    requireHeights(dimension, where, args.y, args.y);
     const block = dimension.getBlock({ x: args.x, y: args.y, z: args.z });
     if (!block) {
-      reply(id, { ok: false, error: 'chunk not loaded', x: args.x, y: args.y, z: args.z });
+      reply(id, { ok: false, error: 'chunk not loaded', x: args.x, y: args.y, z: args.z, dimension: where });
       return;
     }
     let states = {};
@@ -230,7 +252,7 @@ const handlers = {
     } catch {
       /* older runtimes name this differently; the id alone is still worth having */
     }
-    reply(id, { ok: true, name: block.typeId, states, x: args.x, y: args.y, z: args.z });
+    reply(id, { ok: true, name: block.typeId, states, x: args.x, y: args.y, z: args.z, dimension: where });
   },
 
   /**
@@ -247,8 +269,8 @@ const handlers = {
    * partly seen.
    */
   readregion(id, args) {
-    const dimension = world.getDimension(args.dimension || 'overworld');
-    requireHeights(dimension, args.dimension || 'overworld', args.y1, args.y2);
+    const { name: where, dimension } = dimensionFor(args);
+    requireHeights(dimension, where, args.y1, args.y2);
     const perMessage = args.perMessage || 24;
     const names = [];
     let missing = 0;
@@ -273,6 +295,7 @@ const handlers = {
       total: names.length,
       missing,
       parts,
+      dimension: where,
       size: [args.x2 - args.x1 + 1, args.y2 - args.y1 + 1, args.z2 - args.z1 + 1],
       origin: [args.x1, args.y1, args.z1],
     });
@@ -290,7 +313,7 @@ const handlers = {
    * where - and it needs a flush before it has anything at all.
    */
   entities(id, args) {
-    const dimension = world.getDimension(args.dimension || 'overworld');
+    const { name: where, dimension } = dimensionFor(args);
     const found = dimension.getEntities({
       location: { x: args.x, y: args.y, z: args.z },
       maxDistance: args.radius || 16,
@@ -316,7 +339,7 @@ const handlers = {
       return record;
     });
 
-    replyList(id, { ok: true, total: found.length, returned: entities.length }, entities);
+    replyList(id, { ok: true, total: found.length, returned: entities.length, dimension: where }, entities);
   },
 
   /**
@@ -326,11 +349,11 @@ const handlers = {
    * record and waiting for a flush; this answers now.
    */
   container(id, args) {
-    const dimension = world.getDimension(args.dimension || 'overworld');
-    requireHeights(dimension, args.dimension || 'overworld', args.y, args.y);
+    const { name: where, dimension } = dimensionFor(args);
+    requireHeights(dimension, where, args.y, args.y);
     const block = dimension.getBlock({ x: args.x, y: args.y, z: args.z });
     if (!block) {
-      reply(id, { ok: false, error: 'chunk not loaded' });
+      reply(id, { ok: false, error: 'chunk not loaded', dimension: where });
       return;
     }
     let inventory = null;
@@ -338,7 +361,7 @@ const handlers = {
       inventory = block.getComponent('inventory');
     } catch { /* not a container */ }
     if (!inventory) {
-      reply(id, { ok: false, error: 'not a container', name: block.typeId });
+      reply(id, { ok: false, error: 'not a container', name: block.typeId, dimension: where });
       return;
     }
 
@@ -348,7 +371,7 @@ const handlers = {
       const item = container.getItem(slot);
       if (item) items.push({ slot, type: item.typeId, amount: item.amount });
     }
-    replyList(id, { ok: true, name: block.typeId, size: container.size }, items);
+    replyList(id, { ok: true, name: block.typeId, size: container.size, dimension: where }, items);
   },
 
   // --- filming -------------------------------------------------------------------------------
@@ -433,6 +456,7 @@ const handlers = {
 
     playing = {
       take: args.take,
+      asker,
       steps,
       index: 0,
       totalTicks: args.totalTicks || 0,
@@ -514,7 +538,8 @@ function runStep() {
     return;
   }
 
-  const player = world.getPlayers()[0];
+  asker = playing.asker;
+  const player = whoAsked();
   for (const command of step[1]) {
     try {
       if (!player) throw new Error('nobody is in the world');
@@ -552,6 +577,7 @@ function runStep() {
 system.afterEvents.scriptEventReceive.subscribe((event) => {
   if (!event.id.startsWith('mcp:')) return;
   const action = event.id.slice(4);
+  asker = event.sourceEntity || null;
   let id = '?';
   try {
     // `<requestId> <json>` - the id first, so a malformed body can still be answered.

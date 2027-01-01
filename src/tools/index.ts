@@ -11,11 +11,12 @@ export * from './rotate.js';
 export * from './batch.js';
 export * from './command.js';
 export * from './camera.js';
+export * from './undo.js';
 
 import { buildTools } from './build.js';
 import { offlineBridge, readHeightLimits, worldTools, type WorldBridge } from './world.js';
 import { layerTools } from './layers.js';
-import { playerTools } from './players.js';
+import { currentDimension, playerTools } from './players.js';
 import { cloneTools } from './clone.js';
 import { assessTools } from './assess.js';
 import { areaTools } from './area.js';
@@ -24,6 +25,7 @@ import { rotateTools } from './rotate.js';
 import { batchTools } from './batch.js';
 import { commandTools } from './command.js';
 import { cameraTools } from './camera.js';
+import { undoTools } from './undo.js';
 import {
   NOTHING_SENT,
   reportSending,
@@ -36,6 +38,7 @@ import {
 import { storePlan } from '../plan/store.js';
 import { placeGroups } from '../execute/placer.js';
 import type { CommandRunner } from '../bridge/index.js';
+import { UndoHistory } from '../undo/history.js';
 
 /**
  * Wraps a shape tool so that it builds the thing rather than describing it.
@@ -85,7 +88,7 @@ function building(tool: AnyToolDefinition, runner: CommandRunner): AnyToolDefini
         return { ...summary, planId, ...NOTHING_SENT, placed: false };
       }
 
-      const report = await placeGroups(runner, [{ block, positions: plan.positions }]);
+      const report = await placeGroups(runner, [{ block, positions: plan.positions }], tool.name);
       return {
         ...summary,
         planId,
@@ -120,11 +123,15 @@ export const offlineRunner: CommandRunner = {
  * never interleaved.
  */
 export function toolsFor(bridge: WorldBridge, commands: CommandRunner = offlineRunner): readonly AnyToolDefinition[] {
-  // The one thing placing needs from the add-on, and only for a build outside the ordinary
-  // heights. Joined here so that no building tool has to know there is a bridge.
+  // What placing needs besides sending: which dimension it lands in, how high that one goes -
+  // asked of the add-on, and only for a build outside the ordinary heights - and somewhere to
+  // remember what was there. Joined here so that no building tool has to know about any of it.
+  const dimension = () => currentDimension(commands);
   const runner: CommandRunner = {
     run: (commandLine) => commands.run(commandLine),
-    heightLimits: () => readHeightLimits(bridge),
+    heightLimits: (where) => readHeightLimits(bridge, where),
+    dimension,
+    undo: new UndoHistory(commands, dimension),
   };
   return [
     ...buildTools.map((tool) => building(tool as AnyToolDefinition, runner)),
@@ -135,6 +142,8 @@ export function toolsFor(bridge: WorldBridge, commands: CommandRunner = offlineR
     ...rotateTools(runner),
     // Also build.*: it places blocks, and prefix grouping is what makes tools/list cacheable.
     ...batchTools(runner),
+    // Last of the build.* tools, after everything it can take back.
+    ...undoTools(runner),
     // Where the players are comes before what is around them: it is the only reading tool that
     // needs no coordinates, and every other one needs coordinates.
     ...playerTools(runner),
@@ -155,9 +164,8 @@ export function toolsFor(bridge: WorldBridge, commands: CommandRunner = offlineR
     // After the reading tools, because measuring is what you do with a region once you can
     // read one.
     ...assessTools(bridge),
-    // Last, and grouped like the rest. Drawing a plan is the one thing here that never talks
-    // to the game at all, so it sits at the end rather than interleaved with the tools that do.
-    ...planTools(runner),
+    // Last, and grouped like the rest: most of these never talk to the game at all.
+    ...planTools(runner, bridge),
   ];
 }
 

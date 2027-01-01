@@ -334,7 +334,7 @@ try {
     assert.equal(result.structuredContent.shapeCount, 3);
     assert.equal(result.structuredContent.placed, true);
 
-    const sent = game.commands.slice(before);
+    const sent = game.commands.slice(before).filter((c) => !/^(querytarget|structure) /.test(c));
     assert.equal(sent.length, result.structuredContent.commandCount);
     assert.ok(sent.every((c) => c.startsWith('fill ')));
     // Both materials went, in one call.

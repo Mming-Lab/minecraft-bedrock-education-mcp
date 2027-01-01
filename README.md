@@ -122,6 +122,21 @@ off**; if your game needs it on, use the manual setup in step 2 instead.
 The skills run as `/minecraft-bedrock-education:build`, `:film` and `:redstone`, and are also picked
 up on their own when you ask for something to be built, filmed or wired up.
 
+## Undoing and checking
+
+**`build.undo` takes back the latest build**, and again the one before it, up to 20. What stood
+there before comes back with its facings and the contents of its chests, and no add-on is needed.
+Three things to know:
+
+- It restores the whole area the build touched, so **anything placed there since is lost too**.
+- It only remembers while the world is open, and never anything done with `world.run_command`.
+- The player has to be in the dimension that was built in.
+
+**`plan.verify` compares a build with its plan** and says what is missing or different, and where.
+It compares block names, not facings, and `matches` is `null` when part of it was not looked at.
+
+Reading tools look in the dimension the player is in unless `dimension` names another.
+
 ## Filming
 
 `camera.shoot` takes a list of shots and plays them in time, as one take. It returns as soon as
@@ -153,7 +168,7 @@ reach for when the others are failing:
 | It says | Then |
 |---|---|
 | `connected: false` | Nobody has run `/connect` — or the encryption settings disagree |
-| `upToDate: false` | The game is running an older add-on than the files on disk. **Close and reopen Minecraft**; reloading the world will not do it |
+| `upToDate: false` | The game is running an older add-on than the files on disk. **Close and reopen Minecraft**; reloading the world will not do it. If that changes nothing, an older **MCP Bridge** is still installed beside it and the world is using that one: remove it, and activate the pack on the world again |
 | everything fine | The problem is in the request, and the failing tool will have said what |
 
 **A build that reports a few `negative` entries is usually fine.** Bedrock's status codes are not

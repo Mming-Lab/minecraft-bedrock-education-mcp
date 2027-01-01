@@ -33,7 +33,8 @@
 
 import { z } from 'zod';
 import type { CommandRunner } from '../bridge/index.js';
-import { BlockCoordinate, defineTool, type AnyToolDefinition } from './types.js';
+import { piecesOfBox } from '../undo/history.js';
+import { BlockCoordinate, PlacementContext, defineTool, type AnyToolDefinition } from './types.js';
 
 /**
  * The largest region `/clone` will copy.
@@ -90,6 +91,7 @@ export const buildCloneRegionTool = (runner: CommandRunner) =>
         .int()
         .describe('Bedrock\'s own code, passed through. Negative does not mean refused.'),
       statusMessage: z.string().describe("What the game said, in the client's language."),
+      ...PlacementContext,
     },
     annotations: {
       readOnlyHint: false,
@@ -123,7 +125,30 @@ export const buildCloneRegionTool = (runner: CommandRunner) =>
         `clone ${min.x} ${min.y} ${min.z} ${max.x} ${max.y} ${max.z} ` +
         `${destination.x} ${destination.y} ${destination.z} ${mask} ${mode}`;
 
-      const outcome = await runner.run(commandLine);
+      const send = () => runner.run(commandLine);
+      const { undo: history } = runner;
+      const copied = {
+        min: destination,
+        max: {
+          x: destination.x + max.x - min.x,
+          y: destination.y + max.y - min.y,
+          z: destination.z + max.z - min.z,
+        },
+      };
+      // A move empties where it came from, so that has to be remembered too.
+      const changed = mode === 'move' ? [copied, { min, max }] : [copied];
+      const place = async () => {
+        const dimension = (await runner.dimension?.()) ?? null;
+        if (history === undefined) {
+          return { outcome: await send(), dimension, undo: { available: false, reason: 'this connection keeps no history.' } };
+        }
+        const { value, undo } = await history.around(
+          { tool: 'build.clone_region', blockCount: volume, dimension, pieces: changed.flatMap(piecesOfBox) },
+          send
+        );
+        return { outcome: value, dimension, undo };
+      };
+      const { outcome, dimension, undo } = await (history === undefined ? place() : history.exclusive(place));
 
       // Reported, not judged - same as every other write. A negative code from Bedrock does not
       // mean the command was refused, and reading the message instead fails on a client that
@@ -134,6 +159,8 @@ export const buildCloneRegionTool = (runner: CommandRunner) =>
         volume,
         statusCode: outcome.statusCode,
         statusMessage: outcome.statusMessage,
+        dimension,
+        undo,
       };
     },
   });

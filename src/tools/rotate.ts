@@ -42,7 +42,7 @@
 import { z } from 'zod';
 
 import type { CommandRunner } from '../bridge/index.js';
-import type { BlockSpec } from '../commands/index.js';
+import { mainBlock, mapGroups, repaint } from '../plan/materials.js';
 import { rotatePositions } from '../geometry/index.js';
 import { getPlan, storePlan } from '../plan/store.js';
 import { placeGroups } from '../execute/placer.js';
@@ -115,25 +115,20 @@ export const buildRotateTool = (runner: CommandRunner) =>
         );
       }
 
-      const turned = rotatePositions(source.positions, origin, axis, degrees);
-      if (turned.length === 0) {
-        throw new Error('the turned shape has no blocks left, which should not happen — the plan was empty');
-      }
-
       // The plan carries its own block *and* states, so a staircase turned by a right angle
       // keeps the facing it was built with. Naming a block here replaces the id and drops the
       // plan's states with it, because a facing that belonged to oak_stairs means nothing on
       // stone - the caller who renames the block is choosing a different thing entirely.
-      const chosen: BlockSpec =
-        block === undefined
-          ? source.block
-          : states === undefined
-            ? { id: block }
-            : { id: block, states };
-      const placed = states === undefined ? chosen : { id: chosen.id, states };
+      const groups = mapGroups(repaint(source.groups, block, states), (positions) =>
+        rotatePositions(positions, origin, axis, degrees)
+      );
+      const turned = groups.length === 1 ? groups[0]!.positions : groups.flatMap((group) => group.positions);
+      if (turned.length === 0) {
+        throw new Error('the turned shape has no blocks left, which should not happen — the plan was empty');
+      }
 
-      const report = await placeGroups(runner, [{ block: placed, positions: turned }]);
-      const newPlanId = storePlan(turned, 'build.rotate', chosen);
+      const report = await placeGroups(runner, groups, 'build.rotate');
+      const newPlanId = storePlan(turned, 'build.rotate', groups);
 
       return {
         planId: newPlanId,
@@ -145,7 +140,7 @@ export const buildRotateTool = (runner: CommandRunner) =>
         sourceBlockCount: source.positions.length,
         lost: source.positions.length - turned.length,
         bounds: boundsOf(turned),
-        block: chosen.id,
+        block: mainBlock(groups).id,
         ...reportSending(report),
       };
     },

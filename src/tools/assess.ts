@@ -30,7 +30,7 @@
 
 import { z } from 'zod';
 import { measureComposition, measureSymmetry, type SymmetryKind } from '../world/measure.js';
-import { readRegion, type WorldBridge } from './world.js';
+import { Dimension, ReadDimension, readRegion, type WorldBridge } from './world.js';
 import { BlockCoordinate, defineTool, type AnyToolDefinition } from './types.js';
 
 const SymmetryResultSchema = z.object({
@@ -82,16 +82,14 @@ export const assessSymmetryTool = (bridge: WorldBridge) =>
         .max(200)
         .describe('How many disagreeing pairs to list. mismatchCount is the true total either way. Defaults to 50.')
         .optional(),
-      dimension: z
-        .enum(['overworld', 'nether', 'the_end'])
-        .describe('Which dimension the build is in. Defaults to the overworld.')
-        .optional(),
+      dimension: Dimension,
     },
     outputSchema: {
       region: z.object({
         origin: z.object(BlockCoordinate.shape),
         size: z.object({ x: z.number().int(), y: z.number().int(), z: z.number().int() }),
       }),
+      dimension: ReadDimension,
       unknown: z.number().int().describe('Blocks in the region that were never read.'),
       mirror_x: SymmetryResultSchema.describe('Reflected east-west, about the middle of the box.'),
       mirror_z: SymmetryResultSchema.describe('Reflected north-south.'),
@@ -108,6 +106,7 @@ export const assessSymmetryTool = (bridge: WorldBridge) =>
 
       return {
         region: { origin: region.origin, size: region.size },
+        dimension: region.dimension,
         unknown: region.unknown,
         ...measured,
       };
@@ -128,16 +127,14 @@ export const assessCompositionTool = (bridge: WorldBridge) =>
     inputSchema: {
       corner1: BlockCoordinate.describe('One corner of the build.'),
       corner2: BlockCoordinate.describe('The opposite corner. Order does not matter.'),
-      dimension: z
-        .enum(['overworld', 'nether', 'the_end'])
-        .describe('Which dimension the build is in. Defaults to the overworld.')
-        .optional(),
+      dimension: Dimension,
     },
     outputSchema: {
       region: z.object({
         origin: z.object(BlockCoordinate.shape),
         size: z.object({ x: z.number().int(), y: z.number().int(), z: z.number().int() }),
       }),
+      dimension: ReadDimension,
       footprintArea: z.number().int().describe('size.x × size.z — the base area.'),
       boundingVolume: z.number().int().describe('The whole box, air included.'),
       filledCount: z.number().int().describe('Blocks that are neither air nor unread.'),
@@ -155,6 +152,7 @@ export const assessCompositionTool = (bridge: WorldBridge) =>
       const region = await readRegion(bridge, corner1, corner2, dimension);
       return {
         region: { origin: region.origin, size: region.size },
+        dimension: region.dimension,
         ...measureComposition(region),
       };
     },

@@ -32,7 +32,8 @@
 import { z } from 'zod';
 import type { CommandRunner } from '../bridge/index.js';
 import { formatBlock, normalizeBlockId, type BlockSpec } from '../commands/index.js';
-import { placeGroups, type BlockGroup } from '../execute/placer.js';
+import { placeGroups } from '../execute/placer.js';
+import { storePlan } from '../plan/store.js';
 import type { Position } from '../geometry/index.js';
 import { AIR_SYMBOL, UNKNOWN_SYMBOL } from '../world/layers.js';
 import { SendReport, reportSending, BlockCoordinate, BlockWithStates, defineTool, type AnyToolDefinition } from './types.js';
@@ -91,6 +92,7 @@ export const buildLayersTool = (runner: CommandRunner) =>
         .describe('Bottom layer first, going up. Every layer must be the same size.'),
     },
     outputSchema: {
+      planId: z.string().describe('Handle for what was placed. Pass it to plan.verify to check it is all there.'),
       blockCount: z.number().int().describe('How many blocks were placed, air included.'),
       untouched: z.number().int().describe('How many positions were left alone because of a "?".'),
       bounds: z
@@ -181,15 +183,17 @@ export const buildLayersTool = (runner: CommandRunner) =>
         });
       });
 
-      const groups: BlockGroup[] = [...byBlock.values()];
+      const groups = [...byBlock.values()];
       const blockCount = groups.reduce((total, group) => total + group.positions.length, 0);
       if (blockCount === 0) {
         throw new Error('every position in the grid is "?", so there is nothing to build');
       }
 
-      const report = await placeGroups(runner, groups);
+      const planId = storePlan(groups.flatMap((group) => group.positions), 'build.layers', groups);
+      const report = await placeGroups(runner, groups, 'build.layers');
 
       return {
+        planId,
         blockCount,
         untouched,
         bounds: {

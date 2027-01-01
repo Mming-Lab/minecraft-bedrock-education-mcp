@@ -35,9 +35,10 @@
 import type { CommandOutcome, CommandRunner } from '../bridge/index.js';
 import { buildFillCommand, needsSupport, optimizeToBoxes, type BlockSpec, type Box } from '../commands/index.js';
 import { ORDINARY_HEIGHTS, type Position } from '../geometry/index.js';
+import { piecesAround, type UndoAvailability } from '../undo/history.js';
+import { MAX_IN_FLIGHT, runAll } from './run-all.js';
 
-/** How many commands may be in flight. Below the 100 that was measured to be safe. */
-export const MAX_IN_FLIGHT = 64;
+export { MAX_IN_FLIGHT };
 
 export type { CommandOutcome, CommandRunner };
 
@@ -61,42 +62,10 @@ export interface PlacementReport {
   }[];
   /** Something the caller should know that no single command says. */
   readonly note: string | null;
-}
-
-/**
- * Runs commands with a cap on how many are in flight at once.
- *
- * Deliberately not `Promise.all` over the whole list: the count matters even where the order
- * does not. Within one call of this, order does not - see {@link placeGroups} for the one
- * ordering that does, which is enforced by calling this twice rather than by sequencing here.
- */
-async function runAll(
-  runner: CommandRunner,
-  commands: readonly string[]
-): Promise<(CommandOutcome | Error)[]> {
-  const results: (CommandOutcome | Error)[] = new Array(commands.length);
-  let next = 0;
-
-  const worker = async (): Promise<void> => {
-    for (;;) {
-      const index = next++;
-      if (index >= commands.length) return;
-      const commandLine = commands[index]!;
-      try {
-        results[index] = await runner.run(commandLine);
-      } catch (error) {
-        // Kept rather than thrown: one command failing to send says nothing about the other
-        // sixty, and a half-built shape the caller knows about beats an exception that leaves
-        // them guessing how far it got.
-        results[index] = error instanceof Error ? error : new Error(String(error));
-      }
-    }
-  };
-
-  await Promise.all(
-    Array.from({ length: Math.min(MAX_IN_FLIGHT, commands.length) }, () => worker())
-  );
-  return results;
+  /** Which dimension it went into: the player's. Null when that could not be read. */
+  readonly dimension: string | null;
+  /** Whether build.undo can take it back. */
+  readonly undo: UndoAvailability;
 }
 
 /** The `/fill` commands a shape becomes, without sending them. Exported for tests and dry runs. */
@@ -125,6 +94,9 @@ export async function placeBlocks(
   return placeGroups(runner, [{ block, positions }]);
 }
 
+/** What the nether and the end both have. The end goes higher, which is then asked about. */
+const ORDINARY_ELSEWHERE = { min: 0, max: 127 };
+
 /**
  * Refuses a build that leaves the world, and says so when it cannot tell.
  *
@@ -133,7 +105,11 @@ export async function placeBlocks(
  * a fill that crosses the edge is refused by the game in one piece, so what would be missing
  * is not just the part outside.
  */
-async function checkHeights(runner: CommandRunner, groups: readonly BlockGroup[]): Promise<string | null> {
+async function checkHeights(
+  runner: CommandRunner,
+  groups: readonly BlockGroup[],
+  dimension: string | null
+): Promise<string | null> {
   const outside = (limits: { readonly min: number; readonly max: number }): number => {
     let count = 0;
     for (const group of groups) {
@@ -142,14 +118,15 @@ async function checkHeights(runner: CommandRunner, groups: readonly BlockGroup[]
     return count;
   };
 
-  const unusual = outside(ORDINARY_HEIGHTS);
+  const ordinary = dimension === null || dimension === 'overworld' ? ORDINARY_HEIGHTS : ORDINARY_ELSEWHERE;
+  const unusual = outside(ordinary);
   if (unusual === 0) return null;
 
   // A bridge that cannot answer is not a reason to refuse: the building may well be possible.
-  const limits = (await runner.heightLimits?.().catch(() => null)) ?? null;
+  const limits = (await runner.heightLimits?.(dimension).catch(() => null)) ?? null;
   if (limits === null) {
     return (
-      `${unusual} blocks are outside the ordinary heights, y=${ORDINARY_HEIGHTS.min} to ${ORDINARY_HEIGHTS.max}. ` +
+      `${unusual} blocks are outside the ordinary heights, y=${ordinary.min} to ${ordinary.max}. ` +
       'Whether this world goes that far could not be checked, because that needs an up-to-date add-on. Read the place back before calling it built.'
     );
   }
@@ -157,7 +134,7 @@ async function checkHeights(runner: CommandRunner, groups: readonly BlockGroup[]
   const lost = outside(limits);
   if (lost === 0) return null;
   throw new Error(
-    `this world runs from y=${limits.min} to y=${limits.max}, and ${lost} blocks of this would be outside it. ` +
+    `${dimension === null ? 'this world' : `the ${dimension}`} runs from y=${limits.min} to y=${limits.max}, and ${lost} blocks of this would be outside it. ` +
       'Nothing was placed. Move it, or make it shorter.'
   );
 }
@@ -208,10 +185,29 @@ function waveFor(groups: readonly BlockGroup[]): { commands: string[]; blockCoun
  */
 export async function placeGroups(
   runner: CommandRunner,
-  groups: readonly BlockGroup[]
+  groups: readonly BlockGroup[],
+  tool = 'a build'
 ): Promise<PlacementReport> {
-  const note = await checkHeights(runner, groups);
+  const { undo: history } = runner;
+  const send = () => sendGroups(runner, groups);
+  const place = async (): Promise<PlacementReport> => {
+    const dimension = (await runner.dimension?.()) ?? null;
+    const note = await checkHeights(runner, groups, dimension);
+    if (history === undefined) return { ...(await send()), note, dimension, undo: NO_HISTORY };
 
+    const blockCount = groups.reduce((total, group) => total + group.positions.length, 0);
+    const { value, undo } = await history.around({ tool, blockCount, dimension, pieces: piecesAround(groups) }, send);
+    return { ...value, note, dimension, undo };
+  };
+  return history === undefined ? place() : history.exclusive(place);
+}
+
+const NO_HISTORY: UndoAvailability = { available: false, reason: 'this connection keeps no history.' };
+
+async function sendGroups(
+  runner: CommandRunner,
+  groups: readonly BlockGroup[]
+): Promise<Pick<PlacementReport, 'blockCount' | 'commandCount' | 'unsent' | 'negative'>> {
   const supporting: BlockGroup[] = [];
   const hanging: BlockGroup[] = [];
   for (const group of groups) {
@@ -250,5 +246,5 @@ export async function placeGroups(
     throw new Error(unsent[0]!.reason);
   }
 
-  return { blockCount, commandCount: commands.length, unsent, negative, note };
+  return { blockCount, commandCount: commands.length, unsent, negative };
 }

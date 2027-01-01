@@ -85,6 +85,17 @@ function parseTargets(details: unknown): LocatedEntity[] | null {
   });
 }
 
+/** The dimension the connected player is in, which is where commands land. Null if unreadable. */
+export async function currentDimension(runner: CommandRunner): Promise<string | null> {
+  try {
+    const outcome = await runner.run('querytarget @s');
+    const dimension = parseTargets(outcome.data['details'])?.[0]?.dimension;
+    return DIMENSION_NAMES.find((name) => name === dimension) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export const worldPlayersTool = (runner: CommandRunner) =>
   defineTool({
     name: 'world.players',

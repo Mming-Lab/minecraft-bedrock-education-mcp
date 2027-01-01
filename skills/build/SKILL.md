@@ -74,8 +74,8 @@ description: Minecraft Education / 統合版で、minecraft MCP サーバのツ�
 
 ## 4. 置く
 
-- 単体の形・plan.* の結果 → `plan.place` に同じ `planId` を渡す。build ツールをもう一度呼ぶより、確かめた形がそのまま置かれる。
-- **`build.batch` だけは例外**: batch の `planId` は一番多い素材1つしか覚えていない。`plan.place` に渡すと全部同じ素材になる。確かめたら、同じ `shapes` で `dryRun` を外して `build.batch` をもう一度呼ぶ。
+- `plan.place` に同じ `planId` を渡す。build ツールをもう一度呼ぶより、確かめた形がそのまま置かれる。`build.batch` の `planId` も素材を全部覚えている。
+- 建築はプレイヤーのいる次元に置かれる。結果の `dimension` で確かめる。
 - 複数の形を別々の呼び出しで置かない。1つの `build.batch` にまとめる（49 回呼んだ木は時間の 98% を呼び出しに使った）。はしご・松明・看板などは自動で最後に置かれるので、順番を気にしなくてよい。
 - `world.run_command` で `fill` / `setblock` を書かない。最後の手段で、ブロックには使わない。
 
@@ -91,9 +91,17 @@ description: Minecraft Education / 統合版で、minecraft MCP サーバのツ�
 
 置けたかどうかは **読んで確かめる**。
 
+- 設計どおりか: `plan.verify` に `planId` を渡す。足りない所と違う所を場所つきで返す。`matches: null` は「全部は見ていない」で、合格ではない。向きは比べない。
 - 範囲: `world.read_region`（ブロック ID だけ。向きは出ない）
 - 1点と向き: `world.get_block`（階段の向き、ドアの開閉など）
 - ユーザーには「何を、どこに、何ブロック置いたか」と、読み返した結果を短く伝える。
+
+## 建て間違えたとき
+
+- `build.undo` で直前の建築を取り消す。呼ぶたびに1つ前へ戻る（20回まで）。建てる前にあった物も、向きやチェストの中身ごと戻る。
+- **建てた後に同じ範囲へ置かれた物も消える。** 生徒が続きを作っていそうなら、先にユーザーへ確かめる。
+- 戻せるのは、ワールドを開いている間に、このサーバーで建てた物だけ。建築の結果の `undo.available` が `false` なら `reason` を伝える。
+- `complete: false` なら一部が残っている。`advice` に従う。
 
 ## 既にある物を直す・動かす
 

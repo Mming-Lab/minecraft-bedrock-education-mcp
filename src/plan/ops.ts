@@ -33,7 +33,7 @@ import { isInWorld, type Position } from '../geometry/core.js';
 import type { Axis } from '../geometry/shapes.js';
 
 /** The key a position takes inside a set. Integers already, so the string is exact. */
-function keyOf(p: Position): string {
+export function keyOf(p: Position): string {
   return `${p.x},${p.y},${p.z}`;
 }
 

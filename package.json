@@ -1,6 +1,6 @@
 {
   "name": "@mming-lab/minecraft-bedrock-education-mcp",
-  "version": "0.1.0",
+  "version": "2.0.0",
   "private": true,
   "description": "MCP server for controlling Minecraft Bedrock and Education Edition.",
   "license": "PolyForm-Noncommercial-1.0.0",

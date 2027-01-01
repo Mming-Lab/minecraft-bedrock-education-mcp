@@ -13,7 +13,7 @@ import type { CommandRunner } from './bridge/index.js';
 import { InvalidArgumentError } from './geometry/index.js';
 
 const NAME = '@mming-lab/minecraft-bedrock-education-mcp';
-const VERSION = '0.1.0';
+const VERSION = '2.0.0';
 
 /**
  * Wraps a tool's pure handler into the shape the SDK expects.

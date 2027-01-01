@@ -1,7 +1,7 @@
 # Contributing
 
 ```bash
-npm run verify    # build, twenty suites, and the geometry goldens
+npm run verify    # build, every test suite, and the geometry goldens
 ```
 
 Everything runs without Minecraft. The end-to-end test spawns the server as a child process and

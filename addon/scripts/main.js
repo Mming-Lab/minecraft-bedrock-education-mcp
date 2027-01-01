@@ -38,6 +38,10 @@ const TAG = 'MCPB';
  * game launches, so replacing the files and reloading the world leaves the old script running.
  * A design decision was recorded as done on that basis and was not in effect in the game for a
  * day. `world.bridge_status` is the check.
+ *
+ * It is written three times in the manifest as well, once in the pack's name. A world keeps
+ * the version it was given when a newer one is installed, and the name is all its owner has to
+ * tell the two apart by.
  */
 const VERSION = '0.6.0';
 

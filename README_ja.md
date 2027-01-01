@@ -9,6 +9,12 @@
 AIが Minecraft Education で建築する MCP サーバです。**建てる前に絵にして、まとめて1回で置いて、
 実際に何が建ったかを読み返せます。**
 
+| 建てる前の絵（`plan.preview`） | 同じ設計を置いたところ |
+|---|---|
+| <img src="assets/lighthouse-plan.png" alt="空に浮かぶ島の灯台と家と木を、正面から見た設計の絵" width="400"> | <img src="assets/lighthouse-built.jpg" alt="同じ灯台がゲームの中に建ったところ。赤と白の塔、木の家、木が1本" width="400"> |
+
+5,579 ブロックを、1回の `build.batch` で計算して置いたものです。
+
 > **v2 — 書き直しました。** 旧版は [`legacy/v1.0.0`](../../releases/tag/legacy/v1.0.0) タグに凍結してあり、今もビルドして動きます。
 
 ## 必要なもの
@@ -24,16 +30,28 @@ Bedrock 版でも建築はできます。**読み取りにはアドオンが要�
 
 ### 1. アドオンを入れる
 
-`addon/` を `mcp-bridge` という名前でゲームのパックフォルダへコピーします。既にあれば置き換えてください。
+1. [`mcp-bridge.mcpack`](https://github.com/Mming-Lab/minecraft-bedrock-education-mcp/releases/latest/download/mcp-bridge.mcpack) をダウンロードして、**ダブルクリック**します。
+   Minecraft Education に入ります。**ゲームの画面には何も出ません。**
+2. ワールドの設定 →「ビヘイビアーパック」→「利用可能」で **MCP Bridge** を有効にします。
+
+**新しい版に入れ替えるとき**も、同じファイルを開きます。ただし**ワールドは前の版を使い続けます。**
+ワールドごとに、ビヘイビアーパックの「使用中」から古い **MCP Bridge** を削除し、「利用可能」から
+新しい番号のものを有効にしてください。両方とも使用中にすると、**両方が動いてしまいます。**
+実際に動いている版は `world.bridge_status` で分かります。
+
+<details>
+<summary>手でコピーして入れる（アドオンを自分で直すとき）</summary>
+
+`addon/` を `mcp-bridge` という名前でゲームのパックフォルダへコピーします。
 
 ```
 %LOCALAPPDATA%\Packages\Microsoft.MinecraftEducationEdition_8wekyb3d8bbwe\LocalState\games\com.mojang\development_behavior_packs\
 ```
 
-そのあとワールドで **MCP Bridge** を有効にして、**Minecraft Education を完全に終了して開き直して
-ください。** パックフォルダは**起動時にしか読まれません**。ワールドの再読み込みでは足りず、
-ゲームは起動時のスクリプトを動かし続けて、**そのことを何も言いません。**
-実際に動いている版を報告できるのは `world.bridge_status` だけです。
+このフォルダは**ゲームの起動時にしか読まれません**。コピーしたら Minecraft Education を完全に
+終了して開き直してください。ワールドの再読み込みでは足りず、ゲームはそのことを何も言いません。
+
+</details>
 
 アドオンはワールドの読み取りと**撮影**に要ります。建築は接続だけで足ります。
 
@@ -93,7 +111,7 @@ CheckNetIsolation.exe LoopbackExempt -a -n=Microsoft.MinecraftEducationEdition_8
 
 現在の除外一覧は `CheckNetIsolation LoopbackExempt -s` で見られます。
 
-導入はここまでです。**ツールの使い方は各ツールの説明文が持っていて、AIはそこから読みます。**
+導入はここまでです。**ツールの使い方は、サーバの案内文と各ツールの説明文が持っていて、AIはそこから読みます。**
 
 ## Claude Code プラグインとして入れる
 
@@ -156,7 +174,7 @@ take の最中、画面には何も出しません（チャットも進捗も）
 | 返答 | 意味 |
 |---|---|
 | `connected: false` | 誰も `/connect` していない、または暗号化設定の食い違い |
-| `upToDate: false` | **ゲームが古いアドオンを動かしています。完全終了して開き直してください**（ワールド再読み込みでは足りません）。それでも変わらなければ、古い **MCP Bridge** が別に残っていて、ワールドがそちらを使っています。古い方を消し、ワールドの設定で有効にし直してください |
+| `upToDate: false` | **ワールドが古いアドオンを使っています。** ワールドの設定のビヘイビアーパックで、古い **MCP Bridge** を外し、新しい番号のものを有効にしてください。手でコピーして入れた場合は、ゲームを完全に終了して開き直してください |
 | どちらも正常 | 問題は要求の側です。失敗したツールが理由を言っています |
 
 **`negative` が少し返っても、たいてい正常です。** Bedrock のステータスコードは判定ではありません。

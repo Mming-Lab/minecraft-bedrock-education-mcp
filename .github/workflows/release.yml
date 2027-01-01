@@ -1,0 +1,41 @@
+name: release
+
+# A version tag becomes a draft release with the add-on attached. A draft, because publishing is
+# the step that reaches people and a person should take it.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: The tag is the version
+        run: test "$TAG" = "v$(node -p "require('./package.json').version")"
+
+      - name: Install
+        run: npm ci
+
+      - name: Every suite and the goldens
+        run: npm run verify
+
+      - name: Pack the add-on
+        run: npm run build:mcpack
+
+      # The file is named the same in every release, so the README can link to the latest one.
+      - name: Draft the release
+        run: gh release create "$TAG" mcp-bridge.mcpack --draft --verify-tag --generate-notes --title "$TAG"

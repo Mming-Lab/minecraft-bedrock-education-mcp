@@ -90,3 +90,6 @@ doc/
 
 # Lock taken by plugin/start.mjs while it builds a plugin install.
 .plugin-build.lock/
+
+# Built by `npm run build:mcpack` and attached to releases
+*.mcpack

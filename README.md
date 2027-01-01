@@ -9,6 +9,12 @@
 An MCP server that lets a model build in Minecraft Education — draw the thing before placing
 it, put all of it down in one call, and read back what actually landed.
 
+| The plan, drawn first (`plan.preview`) | The same plan, placed |
+|---|---|
+| <img src="assets/lighthouse-plan.png" alt="Front view of the plan: a lighthouse, a cottage and a tree on a floating island" width="400"> | <img src="assets/lighthouse-built.jpg" alt="The same lighthouse standing in the game: a red and white tower, a wooden cottage and a tree" width="400"> |
+
+5,579 blocks, worked out and placed from a single `build.batch`.
+
 > **v2 — rewritten.** The previous version is tagged [`legacy/v1.0.0`](../../releases/tag/legacy/v1.0.0) and still builds and runs.
 
 ## What it needs
@@ -27,16 +33,28 @@ Three steps, in this order. The middle one is the one people skip.
 
 ### 1. Install the add-on
 
-Copy `addon/` into the game's pack folder as `mcp-bridge`, replacing any copy already there:
+1. Download [`mcp-bridge.mcpack`](https://github.com/Mming-Lab/minecraft-bedrock-education-mcp/releases/latest/download/mcp-bridge.mcpack) and **double-click it**. It goes into Minecraft
+   Education, and **the game shows nothing to say so.**
+2. In the world's settings, under behavior packs, activate **MCP Bridge** from the available ones.
+
+**To move to a newer version**, open the new file the same way. **Worlds stay on the version they
+had.** In each one, remove the old **MCP Bridge** from the active packs and activate the one with
+the new number. With both active, **both run.** `world.bridge_status` reports which version is
+answering.
+
+<details>
+<summary>Copying it in by hand, for working on the add-on itself</summary>
+
+Copy `addon/` into the game's pack folder as `mcp-bridge`:
 
 ```
 %LOCALAPPDATA%\Packages\Microsoft.MinecraftEducationEdition_8wekyb3d8bbwe\LocalState\games\com.mojang\development_behavior_packs\
 ```
 
-Then activate **MCP Bridge** on the world, and **close Minecraft Education completely and open
-it again.** Pack folders are scanned when the game launches and at no other time; reloading the
-world is not enough, and the game gives no sign that it is still running the script it loaded at
-startup. `world.bridge_status` is the only thing that reports which version is actually running.
+That folder is **only read when the game launches**. Close Minecraft Education completely and open
+it again afterwards; reloading the world is not enough, and the game gives no sign of it.
+
+</details>
 
 The add-on is needed for reading the world **and for filming**. Building needs nothing but a
 connection.
@@ -168,7 +186,7 @@ reach for when the others are failing:
 | It says | Then |
 |---|---|
 | `connected: false` | Nobody has run `/connect` — or the encryption settings disagree |
-| `upToDate: false` | The game is running an older add-on than the files on disk. **Close and reopen Minecraft**; reloading the world will not do it. If that changes nothing, an older **MCP Bridge** is still installed beside it and the world is using that one: remove it, and activate the pack on the world again |
+| `upToDate: false` | **The world is using an older add-on.** In its behavior packs, remove the old **MCP Bridge** and activate the one with the new number. If you copied the files in by hand, close Minecraft completely and open it again |
 | everything fine | The problem is in the request, and the failing tool will have said what |
 
 **A build that reports a few `negative` entries is usually fine.** Bedrock's status codes are not

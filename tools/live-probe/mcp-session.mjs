@@ -94,7 +94,9 @@ async function call(name, args = {}) {
     const text = result.content.map((block) => block.text ?? '').join(' ');
     return { ok: false, error: text };
   }
-  return { ok: true, value: result.structuredContent };
+  // A picture travels beside the structured result, and only plan.preview sends one.
+  const image = result.content.find((block) => block.type === 'image')?.data;
+  return { ok: true, value: result.structuredContent, ...(image && { image }) };
 }
 
 // --- wait for the game --------------------------------------------------------------------

@@ -133,3 +133,9 @@ jobs:
       # pass when both moved together; this reads the measured output instead.
       - name: Goldens do not record defects as correct
         run: node test/golden-integrity.test.mjs
+
+      # The steps above name the suites worth seeing fail by name, and a list like that goes
+      # stale: sixteen suites were once in `npm test` and not here, so they could break with CI
+      # green. Running the whole script repeats some work and cannot miss a suite.
+      - name: Every suite in npm test
+        run: npm test

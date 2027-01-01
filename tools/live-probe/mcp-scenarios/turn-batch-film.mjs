@@ -59,7 +59,7 @@ export async function run({ call, note, log, sleep }) {
       for (let z = low.z; z <= high.z; z = (Math.floor(z / 16) + 1) * 16) {
         const toX = Math.min(high.x, Math.floor(x / 16) * 16 + 15);
         const toZ = Math.min(high.z, Math.floor(z / 16) * 16 + 15);
-        await command(`fill ${x} ${centre.y - half} ${z} ${toX} ${centre.y + half} ${toZ} air`);
+        await command(`fill ${x} ${centre.y - half} ${z} ${toX} ${Math.min(heights.max, centre.y + half)} ${toZ} air`);
       }
     }
   };

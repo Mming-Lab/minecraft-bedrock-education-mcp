@@ -19,16 +19,19 @@ import { WORLD_BOUNDS, type Position } from '../geometry/index.js';
 // --- coordinates ---------------------------------------------------------------------------
 // Minecraft's Y range is far narrower than X and Z, and stating it in the schema means the
 // model is told the limit rather than discovering it from a failed command.
+//
+// The descriptions here are short because they are repeated: these three go out some forty times
+// in one tools/list. What they leave out is said once, in `instructions.ts`.
 
 export const BlockCoordinate = z.object({
-  x: z.number().int().min(-30_000_000).max(30_000_000).describe('East-west. Increases to the east.'),
+  x: z.number().int().min(-30_000_000).max(30_000_000).describe('East.'),
   y: z
     .number()
     .int()
     .min(WORLD_BOUNDS.Y_MIN)
     .max(WORLD_BOUNDS.Y_MAX)
-    .describe('Height. An ordinary world runs from -64 to 319; only a world a pack has made taller goes past that.'),
-  z: z.number().int().min(-30_000_000).max(30_000_000).describe('North-south. Increases to the south.'),
+    .describe('Up. Usually -64 to 319.'),
+  z: z.number().int().min(-30_000_000).max(30_000_000).describe('South.'),
 });
 
 /**
@@ -45,7 +48,7 @@ export const BlockOffset = z.object({
 
 export const AxisSchema = z
   .enum(['x', 'y', 'z'])
-  .describe("The axis the shape runs along. 'y' is vertical, which is almost always what you want.");
+  .describe("The axis the shape runs along. 'y' is vertical, the usual choice.");
 
 /**
  * A block identifier such as `stone` or `minecraft:oak_stairs`.
@@ -70,7 +73,7 @@ export const BlockId = z
     /^(?:[A-Za-z0-9_]+:)?[A-Za-z0-9_]+$/,
     "must be a plain block id such as 'stone' or 'minecraft:oak_planks' — no spaces, states or quotes"
   )
-  .describe("Block identifier. The 'minecraft:' prefix is optional.");
+  .describe("Block id, such as 'oak_planks'.");
 
 /**
  * Block states are structured rather than spliced into the id, for the same reason.
@@ -82,9 +85,7 @@ export const BlockId = z
 export const BlockStates = z
   .record(z.string().regex(/^(?:[a-z0-9_]+:)?[a-z0-9_]+$/), z.union([z.string(), z.number(), z.boolean()]))
   .describe(
-    "Block states, e.g. { weirdo_direction: 2, upside_down_bit: false } for a staircase. " +
-      'Omit unless the block needs them; every block has a default. ' +
-      'Read the names for a block you can see with world.get_block, which returns them.'
+    'Block states, such as { weirdo_direction: 2 }. world.get_block shows their names.'
   );
 
 /**
@@ -108,7 +109,7 @@ export const BlockWithStates = z.union([
 
 export const HollowFlag = z
   .boolean()
-  .describe('Build only the outer shell, one block thick, instead of a solid volume.');
+  .describe('Only the outer shell, one block thick.');
 
 // --- results -------------------------------------------------------------------------------
 
@@ -275,9 +276,7 @@ export const BuildOutcome = BuildResult.extend({
 export const DryRunFlag = z
   .boolean()
   .describe(
-    'Work out the shape and keep it for plan.preview, but place nothing. Use this to look ' +
-      'before building — a picture costs milliseconds, and reading the same region back out ' +
-      'of the game costs minutes.'
+    'Keep it for plan.preview and plan.place, but place nothing.'
   );
 
 /**

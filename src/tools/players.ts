@@ -101,12 +101,11 @@ export const worldPlayersTool = (runner: CommandRunner) =>
     name: 'world.players',
     title: 'Where the players are',
     description: [
-      'List every player in the world with their position — the starting point for everything else.',
-      'Call this first in a fresh session: world.read_region, world.get_block and world.entities all need somewhere to look, and nothing else can tell you where that is.',
-      'Positions are exact, so round them to whole numbers before using them as block coordinates.',
-      'It does not return names. If you need to know who is who, read world.entities around one of these positions — name tags come back there.',
-      'Do NOT poll it while building. Positions move constantly, and a build placed relative to a position read three commands ago lands somewhere nobody asked for; read it once, decide the coordinates, and build against those.',
-      'It needs no add-on, so it also works as a check that commands are reaching the game at all.',
+      'List every player with their position. Call it first in a fresh session, since reading and building need somewhere to look.',
+      'Positions are exact; round them down to get block coordinates.',
+      'It returns no names. world.entities around a position does.',
+      'Do NOT poll it while building: players move, so read it once and build against fixed coordinates.',
+      'Needs no add-on, so it also shows whether commands reach the game at all.',
     ].join(' '),
     inputSchema: {},
     outputSchema: {
@@ -165,10 +164,9 @@ export const worldAgentTool = (runner: CommandRunner) =>
     name: 'world.agent',
     title: 'Where the agent is',
     description: [
-      "Find the Education Edition Agent — the robot — and report where it is, which way it faces, and which dimension it is in.",
-      'Use this before moving the agent or building relative to it, and to check whether an agent exists at all.',
-      'A world with no agent comes back as exists: false. That is an answer, not a failure — an agent has to be summoned before it exists, and this tool deliberately will not do that: asking where something is must not create it.',
-      'Do NOT use this to find players — world.players does that, and an agent is not a player.',
+      'Find the Education Edition Agent, the robot: its position, facing and dimension. Use this before moving it or building relative to it.',
+      'exists: false means the world has none. It has to be summoned, which this tool will not do.',
+      'Do NOT use this to find players; that is world.players.',
     ].join(' '),
     inputSchema: {},
     outputSchema: {

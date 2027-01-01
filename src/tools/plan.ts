@@ -70,11 +70,9 @@ export const planPreview = defineTool({
   name: 'plan.preview',
   title: 'Draw a plan',
   description: [
-    'Draw a shape you have worked out, as a picture, without touching the world.',
-    'Pass the planId that came back from any build.* call. Set dryRun on that call to work the shape out without placing it, look at the drawing, and only build once it is the shape you meant.',
-    'The picture is an orthographic elevation with nearer blocks drawn lighter — no perspective, no textures. It answers "is this the shape I intended", which the parameters cannot, and deliberately not "does this look good".',
-    'It draws the plan and nothing else. Terrain and anything already standing there are not in it, so it cannot tell you whether the shape will collide with something — read the region with world.read_region for that.',
-    'Do NOT use this to check what is in the world. It has never looked at the world; it draws the positions the shape function computed.',
+    'Draw a shape you have worked out, as a picture. Call a build.* tool with dryRun, look at the drawing, and build once it is the shape you meant.',
+    'It is a flat view from one side, nearer blocks lighter, without textures.',
+    'Do NOT use this to check what is in the world: it draws only the plan, not the terrain or anything standing there. Read that with world.read_region.',
   ].join(' '),
   inputSchema: {
     planId: z
@@ -154,13 +152,11 @@ export const planPlace = (runner: CommandRunner) =>
     name: 'plan.place',
     title: 'Place a plan',
     description: [
-      'Build a shape that has already been worked out. Pass the planId from any build.* result, or from one of the plan.* tools that combine shapes.',
-      'This is how dryRun pays off: work a shape out without placing it, draw it with plan.preview, and place that same shape once it is right — rather than calling the build tool a second time, which computes it again.',
-      'It is also the only way to place the result of plan.combine, plan.shell, plan.slice and plan.move, since those produce plans and never touch the world.',
-      'Every block and its states come from the plan, so a staircase worked out with a facing comes down facing the same way. Naming a block here replaces the id and drops the plan’s states with it, because a facing that belonged to one block means nothing on another.',
-      'The plan is still there afterwards and can be placed again somewhere else.',
-      'Do NOT use this to build a shape from scratch — the build.* tools compute the shape and place it in one call, and this needs a plan to already exist.',
-      'A negative status is not a refusal: "0 blocks filled" is negative and describes a command that ran.',
+      'Build a shape that has already been worked out: the planId from a build.* call with dryRun, or from plan.combine, plan.shell, plan.slice or plan.move, which never touch the world themselves.',
+      'Blocks and states come from the plan. Naming a block here replaces them and drops the plan’s states.',
+      'The plan is kept and can be placed again.',
+      'Do NOT use this to build a shape from scratch; the build.* tools do that in one call.',
+      'A negative status is not a refusal: "0 blocks filled" is negative and ran.',
     ].join(' '),
     inputSchema: {
       planId: z
@@ -232,13 +228,12 @@ export const planCombine = defineTool({
   name: 'plan.combine',
   title: 'Add, subtract or overlap shapes',
   description: [
-    'Combine shapes that have already been worked out: keep everything in either of them, cut one out of another, or keep only where they overlap.',
-    'This is how a shape gets a hole in it. A dome with a doorway is a dome minus a box; a pipe is a cylinder minus a thinner cylinder; a ring with a measured gap is a torus minus a wedge. Without it the only way to describe such a shape is a character at a time through build.layers, which comes out lumpy on anything curved.',
-    '"union" keeps every block in any of the shapes. "minus" keeps the blocks of the first that are in none of the others. "intersect" keeps only the blocks in all of them.',
-    'It places nothing. The result is a plan — look at it with plan.preview, build it with plan.place.',
-    'Blocks come from the first plan given: where it had a block that one is kept, and everywhere else its commonest. The result says so when the others were made of something else.',
-    'Do NOT use this to clear blocks that are already in the world. It works on shapes the server computed, has never looked at the world, and cutting a hole in a plan does not remove anything already standing there.',
-    'An operation that leaves nothing — subtracting a shape from itself, or intersecting shapes that do not touch — is an error rather than an empty result, because a plan with no blocks cannot be told apart from one that was never worked out.',
+    'Combine shapes that have already been worked out. This is how a shape gets a hole: a dome with a doorway is a dome minus a box, a pipe a cylinder minus a thinner one.',
+    '"union" keeps every block in any of them, "minus" the blocks of the first that are in none of the others, "intersect" only those in all.',
+    'Blocks come from the first plan where it had one, and elsewhere are its commonest block.',
+    'It places nothing: look with plan.preview, build with plan.place.',
+    'Do NOT use this to clear blocks already in the world; it only works on plans.',
+    'An operation that leaves nothing is an error.',
   ].join(' '),
   inputSchema: {
     op: z
@@ -286,13 +281,10 @@ export const planShell = defineTool({
   name: 'plan.shell',
   title: 'Take the surface or the fill of a shape',
   description: [
-    'Split a solid shape into its surface and what is under it, and keep one of the two.',
-    '"outside" is every block with at least one face exposed — the skin of the shape. "inside" is everything else.',
-    'Use it to build a shape out of two materials: place the inside as one block and the outside as another, in two calls. Use it on a shape that was not computed hollow, or on the result of plan.combine, which has no hollow option of its own.',
-    'This is not the same as the hollow flag on the build tools. Hollow is decided while the shape is being worked out and gives a shell of a fixed thickness; this looks at a finished set of blocks and asks which of them can be seen.',
-    'Faces only, not corners: a block touching the outside world along a diagonal alone counts as inside, because a diagonal is not a face you can see through.',
-    'It places nothing — build the result with plan.place.',
-    'Do NOT use this on a shape that is already a shell. Its inside is empty, and asking for it is an error rather than an empty plan.',
+    'Split a shape into its surface and what is under it, and keep one. "outside" is every block with a face exposed; "inside" is the rest.',
+    'Use it to build a shape in two materials, one call each, or to hollow the result of plan.combine.',
+    'It places nothing: build the result with plan.place.',
+    'Do NOT use this on a shape that is already a shell; its inside is empty, which is an error.',
   ].join(' '),
   inputSchema: {
     planId: z.string().describe('The planId from a build.* result or an earlier plan.* result.'),
@@ -313,12 +305,10 @@ export const planSlice = defineTool({
   name: 'plan.slice',
   title: 'Take layers off a shape',
   description: [
-    'Keep a range of layers of a shape and drop the rest.',
-    'Layers are counted from 0 at the low end of the axis, within the shape itself — layer 0 of a dome built at y 200 is its bottom layer, not the bottom of the world. That is what lets a range be written without knowing where the shape was put.',
-    'The usual reason is a half of something: the lower half of a sphere is a dome, the upper half is a bowl. It also takes a single storey out of a tower, or a cross-section to look at with plan.preview.',
-    'It places nothing — build the result with plan.place.',
-    'Do NOT use this to build a shape one layer at a time. build.layers takes a whole grid of characters and is the tool for anything a parameter cannot describe.',
-    'A range with no layers in it is an error rather than an empty plan.',
+    'Keep a range of layers of a shape and drop the rest. Layers count from 0 at the low end of the shape itself, not of the world.',
+    'Use it for half of something — the upper half of a sphere is a dome, the lower half a bowl — or one storey of a tower.',
+    'It places nothing: build the result with plan.place.',
+    'Do NOT use this to build layer by layer; that is build.layers. A range with no layers in it is an error.',
   ].join(' '),
   inputSchema: {
     planId: z.string().describe('The planId from a build.* result or an earlier plan.* result.'),
@@ -356,12 +346,10 @@ export const planMove = defineTool({
   name: 'plan.move',
   title: 'Move a plan',
   description: [
-    'Shift a shape that has already been worked out, giving a new plan somewhere else.',
-    'Use it to place the same shape more than once — work a window frame out once, then move and place it along a wall — and to line up the pieces of a shape built from several plans before combining them.',
-    'It moves the plan, not what is in the world. Nothing already built goes anywhere; to move real blocks use build.clone_region.',
-    'Blocks pushed past the limits of any world, y -512 to 511, are dropped, and the result says how many. Most worlds are shorter than that: plan.place checks the real one.',
-    'It places nothing — build the result with plan.place.',
-    'Do NOT use this to turn a shape. Turning is build.rotate, which is a different operation and reports its own losses.',
+    'Shift a shape that has already been worked out, giving a new plan. Use it to place a shape several times, or to line pieces up before combining them.',
+    'It places nothing: build the result with plan.place. Nothing already in the world moves; for that use build.clone_region.',
+    'Blocks pushed outside y -512 to 511 are dropped, and the result says how many.',
+    'Do NOT use this to turn a shape; that is build.rotate.',
   ].join(' '),
   inputSchema: {
     planId: z.string().describe('The planId from a build.* result or an earlier plan.* result.'),

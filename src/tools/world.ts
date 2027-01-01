@@ -48,7 +48,7 @@ export interface WorldBridge {
 /** Which dimension to look in, as every reading tool takes it. */
 export const Dimension = z
   .enum(['overworld', 'nether', 'the_end'])
-  .describe('Which dimension to read. Leave it out for the one the player is in.')
+  .describe('Defaults to the one the player is in.')
   .optional();
 
 /** Which one was looked in, as every reading tool reports it. */
@@ -152,10 +152,9 @@ export const worldBridgeStatus = (bridge: WorldBridge) =>
     name: 'world.bridge_status',
     title: 'Check the connection and the add-on',
     description: [
-      'Report whether Minecraft is connected, whether the bridge add-on is loaded, and which version of it is running.',
-      'Call this first when any world.* tool fails, or before a lesson, to find out which of the three possible problems you have: nothing connected, no add-on, or an add-on that is out of date.',
-      'It never fails — a missing connection is one of its answers, and the answer says what to do about it.',
-      'Do NOT call it before every read. The other tools already say what is wrong when they fail; this is for when you want to know before asking.',
+      'Report whether Minecraft is connected, whether the add-on is loaded, and its version, with what to do about any problem.',
+      'Call it first when another tool fails, or before a lesson. It never fails itself.',
+      'Do NOT call it before every read; the other tools say what is wrong when they fail.',
     ].join(' '),
     inputSchema: {},
     outputSchema: {
@@ -193,8 +192,9 @@ export const worldBridgeStatus = (bridge: WorldBridge) =>
           advice: upToDate
             ? null
             : `The game is running add-on ${addonVersion} and this server expects ${expected}. ` +
-              `Copying the files over is not enough: pack folders are only scanned when Minecraft launches, ` +
-              `so the game has to be closed and reopened — reloading the world keeps the old script.`,
+              `Two things keep an old one running. A world stays on the version it was given: in the world's ` +
+              `settings, under behavior packs, remove the old MCP Bridge and activate the one named ${expected}. ` +
+              `And files copied into the pack folder by hand are only seen once the game has been closed and reopened.`,
         };
       } catch (error) {
         // Deliberately an answer rather than a failure. This is the tool someone reaches for
@@ -222,9 +222,8 @@ export const worldGetBlock = (bridge: WorldBridge) =>
     title: 'Read one block',
     description: [
       'Read the block at one position, with its block states (facing, open, half, and so on).',
-      'Use this to check a single spot — whether something landed where it was meant to, which way a stair faces, what a marker is sitting on.',
-      'Do NOT call this in a loop to survey an area: each call is a round trip through the game. Use world.read_region, which reads thousands of blocks in one.',
-      'A position in an unloaded chunk comes back as status "not_loaded". That is not air. Nobody looked.',
+      'Status "not_loaded" means nobody looked. It is not air.',
+      'Do NOT call this in a loop to survey an area; world.read_region reads thousands of blocks in one call.',
     ].join(' '),
     inputSchema: {
       position: BlockCoordinate.describe('The block to read.'),
@@ -285,14 +284,11 @@ export const worldReadRegion = (bridge: WorldBridge) =>
     name: 'world.read_region',
     title: 'Read a region',
     description: [
-      'Read every block in a box and return it as horizontal layers of single characters, bottom layer first, with a palette naming what each character is.',
-      'Use this before building anywhere that might already have something in it, and after building to check what actually landed.',
-      'The grid can be read the way the structure is shaped — a wall is a run of the same character — and it is the same notation you would use to describe what to build.',
-      `The box may hold at most ${MAX_REGION_BLOCKS} blocks (16x16x16). Read a larger area in pieces.`,
-      'A "?" in the grid means the chunk was not loaded, so that block was never read. It is NOT air, and building into it is how a model destroys something it never saw. To make those chunks readable, call world.load_area over the region and read again — but a loaded area also *runs*, so remove it with world.unload_area when you are done.',
-      'The grid carries block ids and NOT block states: a staircase comes back as "oak_stairs" with no facing, a door with no hinge or open flag. Reading a region and building it back somewhere else will straighten every stair and close every door.',
-      'Where the state matters, read that position with world.get_block, which does return states. To move or copy something with its states intact, use build.clone_region — it never converts to a grid at all.',
-      'Do NOT use this to read one block — world.get_block is one round trip and returns more.',
+      'Read every block in a box as horizontal layers of single characters, bottom layer first, with a palette naming each character. Use it before building where something may already stand.',
+      'At most 4096 blocks (16x16x16) per call; read a larger area in pieces.',
+      'A "?" means the chunk was not loaded and nobody looked. It is NOT air; building there can destroy something unseen. Call world.load_area, read again, then world.unload_area.',
+      'The grid has NO block states, so building it back elsewhere straightens every stair and closes every door. Read states with world.get_block; copy with states intact using build.clone_region.',
+      'Do NOT use this to read one block; that is world.get_block.',
     ].join(' '),
     inputSchema: {
       corner1: BlockCoordinate.describe('One corner of the box.'),
@@ -431,10 +427,8 @@ export const worldEntities = (bridge: WorldBridge) =>
     name: 'world.entities',
     title: 'List nearby entities',
     description: [
-      'List the entities within a radius of a point: mobs, players, dropped items, the agent — with their positions, and health and name where they have them.',
-      'Use this to find out what is alive near a build, or where a player or the agent currently is.',
-      'This is the one thing no other route can answer: the world file holds blocks, not creatures.',
-      'Do NOT expect it to see beyond loaded chunks — nothing in an unloaded area is listed, and an empty list means "none found here", not "none exist".',
+      'List the entities near a point — mobs, players, dropped items, the agent — with positions, and health and name where they have them.',
+      'Do NOT expect it to see beyond loaded chunks: an empty list means none found, not none there.',
     ].join(' '),
     inputSchema: {
       center: BlockCoordinate.describe('Point to search around.'),
@@ -483,9 +477,8 @@ export const worldContainer = (bridge: WorldBridge) =>
     title: 'Read a container',
     description: [
       'Read what is inside a chest, barrel, furnace, hopper or other container, slot by slot.',
-      'Use this to check whether a chest holds what a lesson expects, or to find what a build was stocked with.',
-      'A block that is not a container comes back as status "not_a_container" rather than as an error, so it is safe to ask about a position you are not sure of.',
-      'Do NOT use this to survey which blocks are chests — it reads one position. Find the chests with world.read_region first, then ask about each.',
+      'A block that is not one comes back as status "not_a_container", not as an error.',
+      'Do NOT use this to search for chests: it reads one position. Find them with world.read_region first.',
     ].join(' '),
     inputSchema: {
       position: BlockCoordinate.describe('The container block.'),

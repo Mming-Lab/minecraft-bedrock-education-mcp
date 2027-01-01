@@ -63,12 +63,11 @@ export const buildRotateTool = (runner: CommandRunner) =>
     name: 'build.rotate',
     title: 'Turn a plan',
     description: [
-      'Take a shape that has already been worked out and place it again, turned about a point. Pass the planId from any build.* result.',
-      'This is the only way to put a surface at an angle to the world. Every other tool is square to it: cubes take corners, cylinders and prisms run along x, y or z. Use it for a tilted tower, a ring of pillars, a staircase of copies spiralling round a centre.',
-      'Right angles are exact — 90, 180 and 270 lose nothing and leave nothing empty, because a quarter turn swaps coordinates rather than computing them.',
-      'Other angles round onto the block grid, which is many-to-one: two blocks can land on one, and some cells get none. Measured on a solid 21x21 face at 45 degrees, 441 blocks became 365 with 64 gaps inside the face. The same turn on eight pillars in a ring lost nothing. So turn arrangements at any angle you like; turn a solid wall by a right angle, or expect to see through it. The result says how many were lost.',
-      'It places the plan turned; it does NOT move what is already in the world. To move real blocks and keep their facing, use build.clone_region — though that cannot turn them at all, because Bedrock\'s /clone has no rotation.',
-      'Block states do not turn with it. A staircase in the plan keeps the facing it was given, so a tower rotated 30 degrees has stairs still pointing at a right angle. Minecraft has no state for a block at 30 degrees; this is the game\'s limit, not the tool\'s.',
+      'Place a shape that has already been worked out, turned about a point. Takes the planId from any build.* result.',
+      'This is the only way to put something at an angle to the grid: a tilted tower, a ring of pillars, copies spiralling round a centre.',
+      'Multiples of 90 are exact. Other angles round onto the grid, so a solid face can come out with gaps; the result says how many blocks were lost.',
+      'Block states do not turn: a staircase keeps the facing it was given.',
+      'Do NOT use it to move what is already in the world; it places the plan again. For real blocks use build.clone_region, which cannot turn them.',
     ].join(' '),
     inputSchema: {
       planId: z

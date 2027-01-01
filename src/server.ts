@@ -6,6 +6,7 @@
  * client, and why swapping transports later touches nothing else.
  */
 
+import { INSTRUCTIONS } from './instructions.js';
 import { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { allTools, imageAttachment, withoutAttachment, offlineBridge, offlineRunner, toolsFor, type WorldBridge } from './tools/index.js';
@@ -13,7 +14,7 @@ import type { CommandRunner } from './bridge/index.js';
 import { InvalidArgumentError } from './geometry/index.js';
 
 const NAME = '@mming-lab/minecraft-bedrock-education-mcp';
-const VERSION = '2.0.0';
+const VERSION = '2.1.0';
 
 /**
  * Wraps a tool's pure handler into the shape the SDK expects.
@@ -98,7 +99,7 @@ export interface ServerOptions {
  * is one socket for the whole process and each MCP client shares it.
  */
 export function createServer(options: ServerOptions = {}): McpServer {
-  const server = new McpServer({ name: NAME, version: VERSION });
+  const server = new McpServer({ name: NAME, version: VERSION }, { instructions: INSTRUCTIONS });
 
   // Registered in the order `toolsFor` declares, which is grouped by prefix. The spec asks
   // for a deterministic `tools/list` because it lets clients cache the list and improves

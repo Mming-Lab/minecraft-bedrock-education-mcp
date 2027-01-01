@@ -43,11 +43,9 @@ export const worldLoadAreaTool = (runner: CommandRunner) =>
     name: 'world.load_area',
     title: 'Keep an area loaded',
     description: [
-      'Ask the game to keep a box of chunks loaded and ticking, so tools can read and build there while no player is nearby.',
-      'Use this when world.read_region comes back with "?" in the grid, or when a build or clone fails with "cannot access blocks outside the world" — both mean the chunks are not loaded, and this is the only thing that changes that.',
-      'This is NOT a read-only operation, despite being used to enable reading. A ticking area runs: water flows, sand falls, fire spreads, crops grow, mobs move. Do not put one around a student build and leave it — read what you needed and remove it with world.unload_area.',
-      'It also persists in the world file and outlives this server, so an area left behind is still ticking next term.',
-      `At most ${MAX_TICKING_AREAS} areas can exist in one world and each may cover ${MAX_AREA_CHUNKS} chunks (a chunk is 16x16). Check world.loaded_areas before adding, since the world may already have some.`,
+      'Keep a box of chunks loaded and ticking, so tools can read and build there with no player nearby. Use it when a read returns "?" or a build fails with "cannot access blocks outside the world".',
+      'This changes the world: water flows, sand falls, fire spreads, mobs move. Do NOT leave one around a student build; remove it with world.unload_area as soon as you are done. It is saved in the world and outlives this server.',
+      'A world holds at most 10 areas of up to 100 chunks (16x16 each). Check world.loaded_areas first.',
     ].join(' '),
     inputSchema: {
       corner1: BlockCoordinate.describe('One corner of the area to keep loaded.'),

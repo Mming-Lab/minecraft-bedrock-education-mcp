@@ -319,6 +319,9 @@ await test('an add-on older than the server is reported, with what to do about i
   assert.equal(status.addonVersion, '0.1.0');
   assert.equal(status.upToDate, false);
   assert.match(status.advice, /closed and reopened/, 'the advice does not say a reload is not enough');
+  // Measured on hardware: installing a newer pack leaves every world on the one it had, and
+  // adding the newer one without removing the older runs both.
+  assert.match(status.advice, /remove the old MCP Bridge/, 'the advice does not say the world has to be switched');
 });
 
 await test('a current add-on reports no advice at all', async () => {

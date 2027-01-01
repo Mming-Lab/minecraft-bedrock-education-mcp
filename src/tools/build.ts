@@ -117,12 +117,11 @@ export const buildPrism = defineTool({
   name: 'build.prism',
   title: 'Prism',
   description: [
-    'Push a polygon along an axis. Give the corners of the cross-section and how far to extrude it.',
-    'This is the shape for the parts of a building that are neither boxes nor round: a gable roof is a triangle extruded sideways, a hexagonal tower is a hexagon extruded upwards, an L-shaped floor plan is an L.',
-    'crossSection is relative to base, in the plane across the extrusion axis. With the default "y" axis, u runs east and v runs south — the same directions as a layer grid row, so a shape sketched as a grid can be traced as corners instead.',
-    'Corners are joined in the order given and the last joins back to the first, so order decides the shape: the same four corners in a different order give a bow tie rather than a square.',
-    'Do NOT use this for a box — build.cube takes two corners and is simpler. Do NOT use it for anything round: build.cylinder and build.cone compute circles exactly, and a polygon with enough corners to look round is both longer to write and lumpier.',
-    'Hollow gives walls with both ends closed, like build.cylinder — a room, not a tube.',
+    'Extrude a polygon along an axis. Use this for parts that are neither boxes nor round: a gable roof is a triangle extruded sideways, a hexagonal tower a hexagon extruded upwards, an L-shaped floor an L.',
+    'crossSection is relative to base, in the plane across the axis. With the default "y" axis, u runs east and v south.',
+    'Corners are joined in the order given and the last joins the first, so the wrong order gives a bow tie instead of a square.',
+    'Hollow gives walls with both ends closed.',
+    'Do NOT use this for a box, which is build.cube, nor for anything round, which build.cylinder and build.cone compute exactly.',
   ].join(' '),
   inputSchema: {
     base: BlockCoordinate.describe(
@@ -217,11 +216,8 @@ export const buildRevolution = defineTool({
   name: 'build.revolution',
   title: 'Surface of revolution',
   description: [
-    'Build a shape formed by sweeping a curve around an axis.',
-    '"paraboloid" is a dish that widens with height — satellite dishes, bowls, fountains.',
-    '"hyperboloid" is an hourglass, narrowest at the waist — cooling towers, pinched columns.',
+    'Build a round shape with a curved side. "paraboloid" is a dish that widens with height: bowls, fountains. "hyperboloid" is an hourglass, narrowest at the waist: cooling towers. waistRadius must not exceed baseRadius.',
     'Do NOT use this for a straight-sided taper; that is build.cone.',
-    'For the hyperboloid, baseRadius is the radius at both ends and waistRadius the narrowest point; waistRadius must not exceed baseRadius.',
   ].join(' '),
   inputSchema: {
     center: centre.describe('Centre of the base layer.'),

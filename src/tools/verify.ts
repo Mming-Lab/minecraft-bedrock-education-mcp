@@ -57,12 +57,10 @@ export const planVerify = (bridge: WorldBridge) =>
     name: 'plan.verify',
     title: 'Check a build against its plan',
     description: [
-      'Compare a plan with what is actually standing, block by block, and report what is missing or different and where. It changes nothing.',
-      'Use it after building: a build tool reports that commands were sent, and this reports whether the blocks are there.',
-      'matches is true only when every block was looked at and is right, and null when nothing wrong was seen but part was not looked at.',
-      `A large plan is sampled: at most ${MAX_SECTIONS} sections of 16x16x16 are read, spread evenly over it.`,
-      'It compares block names and not states, so a staircase facing the wrong way counts as right; check one with world.get_block. The game stores some blocks under another name than they were asked for by, which shows up as a difference — judge those by the pair of names.',
-      'Needs the add-on, and the player must be in the dimension that was built in, or name it.',
+      'Compare a plan with what is actually standing and report what is missing or different, and where. It changes nothing. Use it after building, since a build tool only reports that commands were sent.',
+      'matches is true only when every block was looked at and is right, and null when part was not looked at. A large plan is sampled: at most 64 sections of 16x16x16.',
+      'It compares names, not states; check a facing with world.get_block. The game stores some blocks under another name, which shows up as a difference, so judge by the pair.',
+      'Needs the add-on, and the player in the dimension that was built in, or its name.',
       'Do NOT use it to look for blocks that should not be there: it only looks where the plan has blocks. Use world.read_region for that.',
     ].join(' '),
     inputSchema: {

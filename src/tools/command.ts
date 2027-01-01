@@ -57,12 +57,11 @@ export const worldRunCommandTool = (runner: CommandRunner) =>
     name: 'world.run_command',
     title: 'Run one Minecraft command',
     description: [
-      'Send a single Minecraft command to the connected world, exactly as it would be typed in chat, and return what the game said about it.',
-      'This is the last resort, not the general route. It is here because this server implements a dozen of Bedrock’s several hundred commands, so giving out items, setting the time, changing the weather, summoning, granting effects and running scoreboards have no tool of their own.',
-      'Do NOT use it to place or read blocks. The build tools pack a shape into the fewest fills and report what was placed, and world.read_region and world.get_block report block states in a form that does not depend on the client’s language; a hand-written setblock or fill gives up all of that and is far slower for anything past a handful of blocks.',
-      'Do NOT use it to find the players either — world.players already does, and answers with positions rather than a sentence to parse.',
-      'It changes the world, cannot be undone, and runs with whatever permissions the connection has.',
-      'A negative statusCode does not mean the command was refused: "0 blocks filled" is negative and describes a fill that ran. Read the code and the message together.',
+      'Send one Minecraft command, as typed in chat, and return what the game said.',
+      'This is the last resort, for what has no tool here: giving items, time, weather, summoning, effects, scoreboards.',
+      'Do NOT use it to place or read blocks, or to find players; the build tools, world.read_region, world.get_block and world.players do those and report properly.',
+      'It changes the world, build.undo cannot take it back, and it runs with whatever permissions the connection has.',
+      'A negative statusCode does not mean refused: "0 blocks filled" is negative and ran. Read the code and message together.',
     ].join(' '),
     inputSchema: { command: CommandLine },
     outputSchema: {

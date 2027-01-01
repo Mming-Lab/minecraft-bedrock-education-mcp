@@ -121,13 +121,12 @@ export const cameraShoot = (bridge: WorldBridge) =>
     name: 'camera.shoot',
     title: 'Film a sequence of shots',
     description: [
-      'Run a sequence of camera shots in time, as a single take. Give the shots in order; each one starts when the one before it finishes.',
-      'This returns as soon as the game has accepted the take, NOT when filming has finished — the take then plays inside the game for its full length. It reports how long that will be; call camera.status afterwards to find out how it went.',
-      'Do NOT write camera commands with world.run_command instead. Those return the instant the game receives them while the movement carries on in the background, so the next command cuts the previous shot short, and a shot written as seven seconds lasts as long as the gap before the next call happens to be. That is the whole reason this tool exists.',
-      'It needs the bridge add-on, like the world reading tools. Check with world.bridge_status if a take is refused.',
-      'The player is teleported to each shot’s end position unless follow is turned off, because the free camera does not load chunks and a camera in an unloaded area films nothing. So put the player in spectator first, or they will fall.',
-      'What it cannot cover is the ground between two shots. A sweep that crosses a long way may pass over chunks nobody loaded; load them first with world.load_area.',
-      'Nothing is written to the screen while a take runs — no chat, no progress. That is deliberate: one line of text in shot three ruins the recording.',
+      'Film a sequence of camera shots as one take. Each shot starts when the one before it finishes.',
+      'It returns once the game has accepted the take, NOT when filming has finished, and says how long the take will last. Call camera.status after that time to see how it went.',
+      'Do NOT write camera commands with world.run_command instead: each one cuts the movement before it short.',
+      'Needs the add-on.',
+      'The player is teleported to each shot’s end position unless follow is off, because the camera does not load chunks. Put the player in spectator first, or they will fall. Ground crossed between two distant shots may still be unloaded; use world.load_area for that.',
+      'Send nothing to the chat while a take runs: it would be in the recording.',
     ].join(' '),
     inputSchema: Timeline.shape,
     outputSchema: {
@@ -209,11 +208,9 @@ export const cameraStatus = (bridge: WorldBridge) =>
     name: 'camera.status',
     title: 'How the take went',
     description: [
-      'Ask the game how far a take has got, and what went wrong while it was running.',
-      'Nothing is reported while a take plays, because anything said would be on screen and in the recording. This is where that is collected instead: commands the game refused are kept and named here.',
-      'Call it after a take has had time to finish. camera.shoot says how many ticks the take lasts, and there are 20 ticks to a second.',
-      'Do NOT poll it during a take to wait for the end. It costs a round trip each time and changes nothing; work out the end from the length camera.shoot reported.',
-      'It cannot tell you what the shot looked like. Whether the subject was in frame is a question for the recording, not for this server.',
+      'Report how far a take has got and which of its commands the game refused.',
+      'Call it once the take has had time to finish; camera.shoot says how many ticks it lasts, at 20 to a second. Do NOT poll it to wait for the end.',
+      'It cannot say what the shot looked like.',
     ].join(' '),
     inputSchema: {},
     outputSchema: {
@@ -253,10 +250,9 @@ export const cameraStop = (bridge: WorldBridge) =>
     name: 'camera.stop',
     title: 'Stop the take',
     description: [
-      'Stop a take that is running. The camera stays exactly where the take left it.',
-      'Use it when a sequence turned out wrong and you do not want to wait out the rest of it.',
-      'It does not put anything back. The camera is still detached, the HUD is still hidden and the controls are still taken away, because stopping is not the same as finishing — call camera.reset for that.',
-      'Do NOT use it to end a take that was going to end anyway. A take that runs to the end restores everything itself unless restore was turned off.',
+      'Stop a running take, leaving the camera where it is.',
+      'It puts nothing back: the HUD and controls stay off until camera.reset.',
+      'Do NOT use it on a take that is about to end anyway; that one restores everything itself unless restore was off.',
     ].join(' '),
     inputSchema: {},
     outputSchema: {
@@ -282,11 +278,10 @@ export const cameraSet = (runner: CommandRunner) =>
     name: 'camera.set',
     title: 'Put the camera somewhere now',
     description: [
-      'Do one camera thing immediately — place it, point it, zoom, shake, fade, or attach it to something.',
-      'This is for finding a shot. Put the camera where you think it should go, look at what it sees, move it, and repeat; then write the positions you settled on into camera.shoot.',
-      'It returns straight away and does not wait for any movement to finish, so a second call made too soon replaces the first one mid-move.',
-      'Do NOT use it to film a sequence. Shots sent one at a time cannot keep time — each one cuts the one before it short — which is exactly the problem camera.shoot exists to solve.',
-      'It needs no add-on; the command goes straight to the game.',
+      'Do one camera thing now: place it, point it, zoom, shake, fade, or attach it to something.',
+      'Use it to find a shot: place the camera, look, adjust, then put the positions into camera.shoot.',
+      'It does not wait for a movement to finish, so a second call made too soon cuts the first short. Do NOT use it to film a sequence; that is camera.shoot.',
+      'Needs no add-on.',
     ].join(' '),
     inputSchema: {
       shot: InstantShot.describe(
@@ -312,11 +307,9 @@ export const cameraReset = (runner: CommandRunner) =>
     name: 'camera.reset',
     title: 'Give the player back their view',
     description: [
-      'Put everything filming changes back: the camera, the zoom, any attachment, the shake, the HUD, and every movement control.',
-      'Use it after camera.stop, after a take that was sent with restore turned off, or whenever a world has been left in a filming state and nobody is sure what was changed.',
-      'It is safe to call when nothing is wrong. Every command it sends is a reset, so running it on a world that was already fine changes nothing.',
-      'It switches all eleven movement controls back on, not only the four a take takes away, so a control disabled by something else is also restored.',
-      'Do NOT use it to stop a take that is still running. The take would carry on and undo this a moment later; stop it first with camera.stop.',
+      'Put back everything filming changes: camera, zoom, attachment, shake, HUD and every movement control, including controls something else had disabled.',
+      'Use it after camera.stop, after a take sent with restore off, or when a world was left in a filming state. Harmless when nothing is wrong.',
+      'Do NOT use it while a take is running; the take would undo it. Call camera.stop first.',
     ].join(' '),
     inputSchema: {},
     outputSchema: {

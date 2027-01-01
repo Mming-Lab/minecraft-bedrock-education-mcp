@@ -9,6 +9,7 @@
 
 import assert from 'node:assert/strict';
 import { z } from 'zod';
+import { INSTRUCTIONS } from '../dist/instructions.js';
 import { allTools, buildTools } from '../dist/tools/index.js';
 
 let passed = 0;
@@ -99,6 +100,44 @@ test('every declared parameter carries a description', () => {
       assert.ok(property, `${tool.name}.${key} is missing from the emitted schema`);
       assert.ok(property.description, `${tool.name}.${key} reaches the model with no description`);
     }
+  }
+});
+
+// Every conversation pays for this text before a word is said, and it grows a sentence at a time.
+// The limit is where it stood when it was last cut down, plus a little. Raising it is allowed;
+// doing it without noticing is not.
+test('what every conversation carries stays within its budget', () => {
+  const size = (value) => JSON.stringify(value).length;
+  const perTool = allTools.map((t) => [t.name, size(t.description) + size(z.toJSONSchema(z.object(t.inputSchema), { io: 'input' }))]);
+  const total = perTool.reduce((sum, [, n]) => sum + n, 0);
+  const worst = perTool.sort((a, b) => b[1] - a[1]).slice(0, 3).map(([name, n]) => `${name} ${n}`);
+  assert.ok(total <= 76_000, `descriptions and inputs come to ${total} characters; largest: ${worst.join(', ')}`);
+  assert.ok(INSTRUCTIONS.length <= 2_000, `the instructions are ${INSTRUCTIONS.length} characters`);
+});
+
+test('the instructions name only tools that exist', () => {
+  const names = new Set(allTools.map((t) => t.name));
+  for (const [, name] of INSTRUCTIONS.matchAll(/\b((?:build|world|plan|camera|assess)\.[a-z_]+)\b/g)) {
+    assert.ok(names.has(name), `the instructions mention ${name}, which does not exist`);
+  }
+});
+
+test('build.batch drops notes, not checks', () => {
+  // Its entries are copies of the single tools' schemas with the repeated notes taken out. A copy
+  // that lost a limit would let through what the single tool refuses.
+  const bare = (v) =>
+    Array.isArray(v) ? v.map(bare)
+    : v && typeof v === 'object'
+      ? Object.fromEntries(Object.entries(v).filter(([k, x]) => k !== 'description' || typeof x !== 'string').map(([k, x]) => [k, bare(x)]))
+      : v;
+  const batch = z.toJSONSchema(z.object(allTools.find((t) => t.name === 'build.batch').inputSchema));
+  for (const tool of buildTools) {
+    const branch = batch.properties.shapes.items.oneOf.find((b) => `build.${b.properties.type.const}` === tool.name);
+    const own = z.toJSONSchema(z.object(tool.inputSchema));
+    for (const [key, property] of Object.entries(own.properties)) {
+      assert.deepEqual(bare(branch.properties[key]), bare(property), `${tool.name}.${key}`);
+    }
+    for (const key of own.required) assert.ok(branch.required.includes(key), `${tool.name}.${key} is no longer required`);
   }
 });
 

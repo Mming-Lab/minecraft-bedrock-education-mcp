@@ -15,7 +15,7 @@ description: Minecraft Education / 統合版で、minecraft MCP サーバのツ�
 
 - 何も返らない・エラー → `world.bridge_status` を呼んで、その答えに従う。
   - `connected: false` … ゲームで `/connect localhost:19131` がまだ。サーバからはつなげないので、ユーザーに打ってもらう。
-  - `upToDate: false` … アドオンが古い。**Minecraft を完全に終了して開き直す**よう伝える（ワールドの再読み込みでは直らない）。
+  - `upToDate: false` … アドオンが古い。結果の `advice` のとおりに、ワールドの設定で古い **MCP Bridge** を外し、新しい番号のものを有効にしてもらう。
 - 建てるだけならアドオンは要らない。読み取り（`world.read_region` など）にはアドオンが要る。
 
 `world.bridge_status` を毎回の確認に使わない。失敗したツールは自分で理由を言う。

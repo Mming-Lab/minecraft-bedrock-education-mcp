@@ -143,9 +143,9 @@ const Seconds = z
  * and looking down its wall.
  */
 const CameraCoordinate = z.object({
-  x: z.number().min(-30_000_000).max(30_000_000).describe('East-west. Increases to the east.'),
-  y: z.number().min(-512).max(512).describe('Height. An ordinary world runs from -64 to 319.'),
-  z: z.number().min(-30_000_000).max(30_000_000).describe('North-south. Increases to the south.'),
+  x: z.number().min(-30_000_000).max(30_000_000).describe('East.'),
+  y: z.number().min(-512).max(512).describe('Up. Usually -64 to 319.'),
+  z: z.number().min(-30_000_000).max(30_000_000).describe('South.'),
 });
 
 const Rotation = z.object({
@@ -162,9 +162,9 @@ const Rotation = z.object({
 });
 
 const Colour = z.object({
-  red: z.number().int().min(0).max(255).describe('Red channel, 0 to 255.'),
-  green: z.number().int().min(0).max(255).describe('Green channel, 0 to 255.'),
-  blue: z.number().int().min(0).max(255).describe('Blue channel, 0 to 255.'),
+  red: z.number().int().min(0).max(255).describe('Red.'),
+  green: z.number().int().min(0).max(255).describe('Green.'),
+  blue: z.number().int().min(0).max(255).describe('Blue.'),
 });
 
 /**
@@ -180,24 +180,24 @@ const TargetSelector = z
     /^@[aeprs](\[[^\][\s]*\])?$/,
     'a target selector such as @s, @p, or @e with square-bracketed rules and no spaces'
   )
-  .describe('Who to point the camera at, as a target selector. Add "c=1" so it picks exactly one.');
+  .describe('Target selector. Add "c=1" so it picks exactly one.');
 
 const MoveShot = z
   .object({
     kind: z.literal('move').describe('Put the camera somewhere, moving smoothly if seconds is above 0.'),
     pos: CameraCoordinate.describe('Where the camera ends up.'),
     facing: CameraCoordinate.optional().describe(
-      'A point to look at. The camera keeps aiming at it for the whole move. Give this or rot, not both.'
+      'A point to keep looking at during the move. Give this or rot, not both.'
     ),
     rot: Rotation.optional().describe(
-      'A fixed angle to look along, for when there is nothing to aim at. Give this or facing, not both.'
+      'A fixed angle to look along instead of facing.'
     ),
     seconds: Seconds.describe('How long the move takes. 0 cuts straight there instead of moving.'),
     ease: z
       .enum(EASE_IDS)
       .optional()
       .describe(
-        'How the movement is paced. "in_out_sine" starts and stops gently and is the default. "linear" is a constant speed, which is what a sequence of shots around a circle wants.'
+        'Pacing. "in_out_sine", the default, starts and stops gently. "linear" is a constant speed, for joining shots around a circle.'
       ),
   })
   .refine((shot) => !(shot.facing !== undefined && shot.rot !== undefined), {
@@ -239,18 +239,18 @@ const ShakeShot = z.object({
 const FadeShot = z.object({
   kind: z.literal('fade').describe('Fade the screen to a colour and back.'),
   color: Colour.describe('The colour to fade to. Black is the usual one.'),
-  in: z.number().min(0).max(FADE_MAX_SECONDS).describe('Seconds to reach the colour. At most 10.'),
-  hold: z.number().min(0).max(FADE_MAX_SECONDS).describe('Seconds to stay on it. At most 10.'),
-  out: z.number().min(0).max(FADE_MAX_SECONDS).describe('Seconds to come back. At most 10.'),
+  in: z.number().min(0).max(FADE_MAX_SECONDS).describe('Seconds to reach the colour.'),
+  hold: z.number().min(0).max(FADE_MAX_SECONDS).describe('Seconds to stay on it.'),
+  out: z.number().min(0).max(FADE_MAX_SECONDS).describe('Seconds to come back.'),
 });
 
 const WatchShot = z.object({
-  kind: z.literal('watch').describe('Hold the camera still and turn it to follow something, like a security camera.'),
+  kind: z.literal('watch').describe('Stay in place and turn to follow the target.'),
   target: TargetSelector,
 });
 
 const RideShot = z.object({
-  kind: z.literal('ride').describe('Attach the camera to something so it travels with it, like a helmet camera.'),
+  kind: z.literal('ride').describe('Travel with the target, like a helmet camera.'),
   target: TargetSelector,
 });
 
@@ -294,7 +294,7 @@ export const Timeline = z.object({
     .boolean()
     .optional()
     .describe(
-      'Bring the player along to each shot’s end position. The free camera does not load chunks, so without this the camera can arrive somewhere the game has not loaded and film nothing. Defaults to true.'
+      'Bring the player to each shot’s end position, so its chunks are loaded. Defaults to true.'
     ),
   filming: z
     .boolean()

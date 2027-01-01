@@ -78,8 +78,11 @@ import {
   SendReport,
   boundsOf,
   reportSending,
+  AxisSchema,
   BlockCoordinate,
+  BlockId,
   BlockStates,
+  HollowFlag,
   defineTool,
   type AnyToolDefinition,
   type PlannedBuild,
@@ -97,6 +100,32 @@ export const MAX_SHAPES = 512;
  */
 export const MAX_OVERWRITTEN_LISTED = 32;
 
+/** Arguments most shapes have, whose notes the shapes' own tools already carry. */
+const COMMON = [...Object.values(BlockCoordinate.shape), AxisSchema, BlockId, BlockStates, HollowFlag].map(
+  (schema) => schema.description
+);
+
+/**
+ * The same schema, checking the same things, without the notes every shape repeats.
+ *
+ * Nine shapes' worth of them was most of what this tool cost to list. What is particular to a
+ * shape stays, because a client may show a model this tool and not the one it points at.
+ */
+function withoutCommonNotes<T extends z.ZodTypeAny>(schema: T): T {
+  const def = { ...schema._zod.def } as unknown as Record<string, unknown>;
+  if (schema instanceof z.ZodObject) {
+    def['shape'] = Object.fromEntries(
+      Object.entries(schema.shape as Record<string, z.ZodTypeAny>).map(([name, field]) => [name, withoutCommonNotes(field)])
+    );
+  }
+  if (schema instanceof z.ZodOptional) def['innerType'] = withoutCommonNotes(schema.unwrap() as z.ZodTypeAny);
+  if (schema instanceof z.ZodArray) def['element'] = withoutCommonNotes(schema.element as z.ZodTypeAny);
+  // A clone made from a definition does not inherit the original's description.
+  const bare = schema.clone(def as never) as T;
+  const { description } = schema;
+  return description === undefined || COMMON.includes(description) ? bare : (bare.describe(description) as T);
+}
+
 const shapeName = (toolName: string) => toolName.slice('build.'.length);
 
 /**
@@ -106,11 +135,11 @@ const shapeName = (toolName: string) => toolName.slice('build.'.length);
  * exist, or omit a parameter the tool requires. Adding a shape to `buildTools` adds it here.
  */
 const branches = buildTools.map((tool) =>
-  z.object({
-    type: z.literal(shapeName(tool.name)).describe(`Which shape. Takes the same arguments as build.${shapeName(tool.name)}.`),
+  withoutCommonNotes(z.object({
+    type: z.literal(shapeName(tool.name)).describe(`Arguments as in build.${shapeName(tool.name)}.`),
     ...(tool.inputSchema as Record<string, z.ZodTypeAny>),
     states: BlockStates.optional(),
-  })
+  }))
 );
 
 const ShapeEntry = z.discriminatedUnion(
@@ -127,13 +156,13 @@ export const buildBatchTool = (runner: CommandRunner) =>
     name: 'build.batch',
     title: 'Several shapes at once',
     description: [
-      'Build many shapes in one call. Each entry takes exactly the arguments its own build.* tool takes, plus "type" naming which one.',
-      'Reach for this whenever a thing is made of more than one shape — a tree of curves, a building of boxes and roofs, a colonnade of cylinders. It is not a convenience: measured on a real session, a tree built as 49 separate calls spent 98% of its 385 seconds on the calls themselves rather than on the blocks. The same 49 curves here are one call.',
-      'Shapes may mix freely: different kinds, different blocks, different states in the same call. Where two shapes cover the same block the later entry wins, and the whole set is packed into /fill commands together — so a block two branches share is written once instead of twice.',
-      'Blocks that hang on something — ladders, torches, buttons, signs, rails, carpets — are sent after everything else, so a wall and the ladders on it can go in the same call and the ladders stay up. There is no need to split the call or to order the entries for this.',
-      'The result says how many blocks overlapped and, in "overwritten", which entries lost some of theirs to a later one. Read it: an entry with kept 0 put nothing in the world at all, and a shape meant to hold something up can be buried by the thing it holds.',
-      'Do NOT use it for a single shape; it refuses fewer than two, and the single tool is clearer. Do NOT reach for it to repeat one shape at a spacing — that is the same entry many times, which works but is verbose; a real repeat tool does not exist yet.',
-      'An entry with a bad argument fails the whole call, and the error names the entry by index, so fix that entry and send it again.',
+      'Build many shapes in one call. Each entry takes the arguments of its own build.* tool, plus "type" naming which one.',
+      'Use this whenever a thing is made of more than one shape: a tree of curves, a building of boxes and roofs. One call is many times faster than one per shape.',
+      'Kinds, blocks and states may be mixed. Where two entries cover the same block the later one wins.',
+      'Blocks that hang on something — ladders, torches, buttons, signs, rails, carpets — are sent last, so they can go in the same call as the wall they hang on.',
+      'Read "overwritten" in the result: it names entries that lost blocks to a later one, and an entry with kept 0 put nothing in the world.',
+      'Do NOT use it for a single shape; it refuses fewer than two.',
+      'An entry with a bad argument fails the whole call, and the error gives its index.',
     ].join(' '),
     inputSchema: {
       shapes: z

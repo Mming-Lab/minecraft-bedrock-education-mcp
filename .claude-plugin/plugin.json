@@ -5,7 +5,7 @@
   "author": { "name": "Mming-Lab" },
   "homepage": "https://github.com/Mming-Lab/minecraft-bedrock-education-mcp#readme",
   "repository": "https://github.com/Mming-Lab/minecraft-bedrock-education-mcp",
-  "license": "MIT",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "keywords": ["minecraft", "bedrock", "education", "mcp"],
   "mcpServers": {
     "minecraft": {

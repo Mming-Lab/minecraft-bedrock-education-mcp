@@ -55,3 +55,10 @@ the ones it had no room to name; a partial read marks the part nobody saw.
 
 **Bedrock's status codes are reported, not interpreted.** They do not mean what they look like
 they mean, and the messages are translated into the client's language.
+
+## License of contributions
+
+The project is under [PolyForm Noncommercial 1.0.0](LICENSE). By opening a pull request you
+confirm that you have the right to submit the work, you license it under those same terms, and
+you also allow Mming-Lab to license it under other terms, including commercial ones. You keep
+the copyright to what you wrote.

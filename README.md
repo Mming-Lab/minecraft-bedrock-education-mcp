@@ -169,4 +169,9 @@ not in the world because a later shape covered them.
 
 ## License
 
-MIT
+[PolyForm Noncommercial 1.0.0](LICENSE). Noncommercial use is free, and that includes use by
+schools and other educational institutions, and personal study and hobby projects. Commercial
+use is not covered; open an issue to ask about it. The [LICENSE](LICENSE) file is what counts,
+not this summary.
+
+Versions already published under the MIT License stay available under the MIT License.
